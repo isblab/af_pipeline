@@ -26,6 +26,7 @@ from af_pipeline.constants.af_constants import (
     MetricLevel,
     KeywordArg,
     FileFormat,
+    PlotType,
 )
 import plotly.graph_objects as go
 import matplotlib.pyplot as plt
@@ -509,13 +510,11 @@ class Interaction:
                 chain1: p1_name,
                 chain2: p2_name,
             }
-            dir_name_to_replace = "_".join([p1_name, p2_name])
         else:
             p_names = {
                 chain1: chain1,
                 chain2: chain2,
             }
-            dir_name_to_replace = None
 
         if len(interacting_patches) > 0:
 
@@ -637,8 +636,6 @@ def save_map(
         patches,
         chain1,
         chain2,
-        p1_region,
-        p2_region,
         p1_name,
         p2_name,
         concat_residues,
@@ -648,7 +645,7 @@ def save_map(
     )
 
     if save_plot:
-        if plot_type in IntCons.valid_plot_types[1:3]: # interactive or both
+        if plot_type in [PlotType.INTERACTIVE, PlotType.BOTH]:
 
             fig = plot_map(
                 contact_map=contact_map,
@@ -656,7 +653,7 @@ def save_map(
                 chain2=chain2 if p2_name is None else f"{p2_name}_{chain2}",
                 p1_region=p1_region,
                 p2_region=p2_region,
-                plot_type=IntCons.valid_plot_types[1],
+                plot_type=PlotType.INTERACTIVE,
             )
             out_file = os.path.join(out_dir, f"{file_name}.{FileFormat.HTML}")
             fig.write_html(
@@ -664,10 +661,10 @@ def save_map(
                 full_html=False,
             )
 
-            if plot_type == IntCons.valid_plot_types[2]:
-                plot_type = IntCons.valid_plot_types[0] # static
+            if plot_type == PlotType.BOTH:
+                plot_type = PlotType.STATIC
 
-        if plot_type == IntCons.valid_plot_types[0]:
+        if plot_type == PlotType.STATIC:
 
             fig = plot_map(
                 contact_map=contact_map,
@@ -675,7 +672,7 @@ def save_map(
                 chain2=chain2 if p2_name is None else f"{p2_name}_{chain2}",
                 p1_region=p1_region,
                 p2_region=p2_region,
-                plot_type=IntCons.valid_plot_types[0],
+                plot_type=PlotType.STATIC,
             )
 
             out_file = os.path.join(out_dir, f"{file_name}.{FileFormat.PNG}")
@@ -687,8 +684,6 @@ def save_interaction_patches_df(
     patches: dict,
     chain1: str,
     chain2: str,
-    p1_region: tuple,
-    p2_region: tuple,
     p1_name: str | None,
     p2_name: str | None,
     concat_residues: bool,
@@ -769,8 +764,8 @@ def save_interaction_patches_df(
         else:
             for res1, res2 in product(ch1_res_range, ch2_res_range):
                 if contact_probability:
-                    res1_idx = res1 - p1_region[0]
-                    res2_idx = res2 - p2_region[0] + p1_region[1] - p1_region[0] + 1
+                    res1_idx = num_to_idx[chain1][res1]
+                    res2_idx = num_to_idx[chain2][res2]
 
                     contact_probs_mat_res_range = avg_contact_probs_mat[res1_idx, res2_idx]
                     avg_contact_prob = np.mean(contact_probs_mat_res_range)
@@ -799,7 +794,7 @@ def plot_map(
     chain2: str,
     p1_region: tuple,
     p2_region: tuple,
-    plot_type: str
+    plot_type: PlotType
 ) -> go.Figure | plt.Figure:
     """ Plot the contact map.
 
@@ -822,7 +817,7 @@ def plot_map(
         Tuple containing the start and end residue numbers for the second chain in
         the region of interest.
 
-    - **plot_type (str)**:<br />
+    - **plot_type (PlotType)**:<br />
         Type of plot to generate. Options are "static" or "interactive".
 
     ## Returns:
@@ -870,7 +865,7 @@ def plot_map(
             f"Invalid plot type: {plot_type}. Valid options are: {IntCons.valid_plot_types}"
         )
 
-    if plot_type == IntCons.valid_plot_types[1]: # interactive
+    if plot_type == PlotType.INTERACTIVE:
 
         import plotly.graph_objects as go
 
@@ -902,10 +897,13 @@ def plot_map(
             ),
         )
 
-    elif plot_type == IntCons.valid_plot_types[0]: # static
+    elif plot_type == PlotType.STATIC:
 
             import matplotlib.pyplot as plt
             import matplotlib.colors as mcolors
+
+            if isinstance(colorscale[0], list):
+                colorscale = [c[1] for c in colorscale]
 
             cmap = mcolors.ListedColormap(colorscale)
             fig, ax = plt.subplots()
@@ -914,6 +912,7 @@ def plot_map(
                 contact_map,
                 cmap=cmap,
                 interpolation="nearest",
+                extent=[p2_start, p2_end, p1_start, p1_end],
             )
 
             xtick_labels = [xtick_labels[0], xtick_labels[-1]]
