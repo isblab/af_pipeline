@@ -187,6 +187,16 @@ class PlotType(StrEnum):
     INTERACTIVE = auto()
     BOTH = auto()
 
+
+class InteractionDataFrame(StrEnum):
+    PROTEIN1 = "Protein1"
+    CHAIN1 = "Chain1"
+    RESIDUE1 = "Residue1"
+    PROTEIN2 = "Protein2"
+    CHAIN2 = "Chain2"
+    RESIDUE2 = "Residue2"
+    CONTACT_PROB = "Contact Probability"
+
 @dataclass
 class InteractionConstants:
     """ Default values for af_pipeline.interaction.interaction.Interaction class."""

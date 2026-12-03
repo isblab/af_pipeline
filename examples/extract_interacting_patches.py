@@ -146,8 +146,8 @@ if __name__ == "__main__":
                 output_dir=output_dir,
                 save_plot=True,
                 plot_type=PlotType.STATIC,
-                p1_name=entity_chain_map.get(chain_ids[0], chain_ids[0]),
-                p2_name=entity_chain_map.get(chain_ids[1], chain_ids[1]),
+                p1_name=entity_chain_map.get(chain_ids[0]),
+                p2_name=entity_chain_map.get(chain_ids[1]),
                 concat_residues=True,
                 contact_probability=True,
             )

@@ -27,6 +27,7 @@ from af_pipeline.constants.af_constants import (
     KeywordArg,
     FileFormat,
     PlotType,
+    InteractionDataFrame,
 )
 import plotly.graph_objects as go
 import matplotlib.pyplot as plt
@@ -529,8 +530,8 @@ class Interaction:
                 patches=interacting_patches,
                 chain1=chain1,
                 chain2=chain2,
-                p1_name=p_names[chain1],
-                p2_name=p_names[chain2],
+                p1_name=p1_name,
+                p2_name=p2_name,
                 p1_region=p1_region,
                 p2_region=p2_region,
                 out_file=os.path.join(output_dir, f"patches_{file_name}.{FileFormat.HTML}"),
@@ -756,10 +757,10 @@ def save_interaction_patches_df(
             ch2_res_range = get_key_from_res_range(ch2_res_range)
 
             if contact_probability:
-                df_rows.append([ch1_res_range, ch2_res_range, avg_contact_prob])
+                df_rows.append([chain1, ch1_res_range, chain2, ch2_res_range, avg_contact_prob])
 
             else:
-                df_rows.append([ch1_res_range, ch2_res_range])
+                df_rows.append([chain1, ch1_res_range, chain2, ch2_res_range])
 
         else:
             for res1, res2 in product(ch1_res_range, ch2_res_range):
@@ -770,19 +771,23 @@ def save_interaction_patches_df(
                     contact_probs_mat_res_range = avg_contact_probs_mat[res1_idx, res2_idx]
                     avg_contact_prob = np.mean(contact_probs_mat_res_range)
 
-                    df_rows.append([res1, res2, avg_contact_prob])
+                    df_rows.append([chain1, res1, chain2, res2, avg_contact_prob])
 
                 else:
-                    df_rows.append([res1, res2])
+                    df_rows.append([chain1, res1, chain2, res2])
 
-    column_names = [f"{chain1}", f"{chain2}"]
+    column_names = list(InteractionDataFrame)
 
-    if contact_probability:
-        column_names.append("avg_contact_probability")
+    if contact_probability is False:
+        column_names.remove(InteractionDataFrame.CONTACT_PROB.value)
 
     if p1_name and p2_name:
-        column_names[0] = f"{p1_name}_{chain1}"
-        column_names[1] = f"{p2_name}_{chain2}"
+        for row in df_rows:
+            row.insert(0, p1_name)
+            row.insert(3, p2_name)
+    else:
+        column_names.remove(InteractionDataFrame.PROTEIN1.value)
+        column_names.remove(InteractionDataFrame.PROTEIN2.value)
 
     df = pd.DataFrame(df_rows, columns=column_names)
 
