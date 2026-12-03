@@ -1,4 +1,6 @@
 import os
+import json
+from pathlib import Path
 from argparse import ArgumentParser
 from af_pipeline.interaction.interaction import Interaction
 from af_pipeline.parser.initialize import Initialize
@@ -97,6 +99,7 @@ if __name__ == "__main__":
     best_preds = read_json(args.input)
     idr_chains = args.idr_chains.split(",") if args.idr_chains else []
     os.makedirs(args.output, exist_ok=True)
+    target_dirs = {}
 
     for pred_, pred_to_analyse in best_preds.items():
         if "monomer" in pred_.lower():
@@ -109,6 +112,7 @@ if __name__ == "__main__":
             os.path.dirname(os.path.dirname(structure_path))
         )
         output_dir = os.path.join(args.output, pred_dir_name)
+        target_dirs[pred_dir_name] = Path(output_dir).resolve().as_posix()
 
         if os.path.exists(output_dir) and args.overwrite is False:
             print(f"Interacting patches for {pred_dir_name} already exist in {output_dir}. Skipping...")
@@ -152,3 +156,6 @@ if __name__ == "__main__":
                 contact_probability=True,
             )
         print("-------------------------------")
+
+    with open(os.path.join(args.output, "interacting_residue_patches.json"), "w") as f:
+        json.dump(target_dirs, f, indent=4)
