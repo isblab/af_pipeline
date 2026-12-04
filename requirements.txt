@@ -14,3 +14,7 @@ matplotlib>=3.10.8
 scipy>=1.17.0
 openpyxl>=3.1.5
 requests>=2.32.5
+tqdm>=4.67.3
+molviewspec>=1.8.1
+streamlit>=1.68.0
+streamlit-molstar>=0.4.21
