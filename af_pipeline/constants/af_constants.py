@@ -125,6 +125,10 @@ class RigidBodiesConstants:
     - IGRAPH: Use the igraph library for community detection.
     - NETWORKX: Use the networkx library for community detection.
     - LABEL_PROPAGATION: Use the label propagation algorithm for community detection."""
+    cut_type = "homogeneous"
+    """ Type of cut to use for community detection using Paris. Options are:
+    - homogeneous
+    - heterogeneous """
     pae_cutoff = 12.0
     """ PAE cutoff in Angstroms to define edges in the graph for community detection."""
     pae_power = 1

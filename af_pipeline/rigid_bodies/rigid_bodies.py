@@ -162,6 +162,7 @@ class RigidBodies:
         min_res: int = RBCons.min_res,
         min_proteins: int = RBCons.min_proteins,
         plddt_filter: bool = RBCons.plddt_filter,
+        cut_type: str = RBCons.cut_type,
         save_dir: Optional[str] = None,
     ) -> List[Dict[str, List[Tuple[str, int]]]]:
         """Extract Rigid bodies from a PAE file.
@@ -233,6 +234,7 @@ class RigidBodies:
                 pae_matrix,
                 pae_power=self.pae_power,
                 pae_cutoff=self.pae_cutoff,
+                cut_type=cut_type,
             )
 
         elif self.library == CommunityDetectionLibrary.WSBM:
