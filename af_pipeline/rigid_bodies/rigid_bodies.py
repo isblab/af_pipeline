@@ -531,6 +531,7 @@ class RigidBodies:
         rb_struct_fmt: str = RBCons.rb_struct_fmt.value,
         filter_struct_by_plddt: bool = RBCons.filter_struct_by_plddt,
         protein_chain_map: Dict[str, str] = {},
+        prefix: str | None = None,
     ) -> None:
         """ Save the rigid bodies to a file and/or save the structure of the
         rigid bodies and assess the rigid bodies.
@@ -619,8 +620,17 @@ class RigidBodies:
         dir_name = os.path.basename(
             os.path.dirname(os.path.dirname(self.structure_file_path))
         )
-
-        file_name = f"{dir_name}_rigid_bodies"
+        if prefix is None:
+            file_name = f"{dir_name}_rigid_bodies"
+        elif isinstance(prefix, str):
+            if len(prefix) > 0:
+                file_name = f"{prefix}_rigid_bodies"
+            else:
+                file_name = f"rigid_bodies"
+        else:
+            raise ValueError(
+                "Invalid prefix specified. It should be a string or None."
+            )
 
         ##################################################
 
