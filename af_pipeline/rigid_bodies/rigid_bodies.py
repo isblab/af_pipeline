@@ -17,11 +17,8 @@ from typing import Dict, List, Optional, Tuple
 from af_pipeline.parser.initialize import Initialize
 from matplotlib import pyplot as plt
 from mpl_toolkits.axes_grid1 import make_axes_locatable
-from af_pipeline.pae_to_domains.pae_to_domains import (
-    domains_from_pae_matrix_igraph,
-    domains_from_pae_matrix_networkx,
-    domains_from_pae_matrix_label_propagation
-)
+from af_pipeline.constants.af_constants import ColorMapScheme
+from af_pipeline.pae_to_domains.pae_to_domains import *
 from af_pipeline.rigid_bodies.rigid_body_assessment import RigidBodyAssessment
 from af_pipeline.tools.structure_tools import (
     has_modifications,
@@ -142,6 +139,7 @@ class RigidBodies:
 
         self.structure = instance.structure
         self.structure_file_path = instance.structure_file_path
+        self.data_file_path = instance.data_file_path
         self.af_offset = instance.af_offset
 
         self.token_coords = instance.token_coords
@@ -164,6 +162,7 @@ class RigidBodies:
         min_res: int = RBCons.min_res,
         min_proteins: int = RBCons.min_proteins,
         plddt_filter: bool = RBCons.plddt_filter,
+        save_dir: Optional[str] = None,
     ) -> List[Dict[str, List[Tuple[str, int]]]]:
         """Extract Rigid bodies from a PAE file.
 
@@ -197,7 +196,7 @@ class RigidBodies:
         """
 
         self.check_is_set_up()
-        print("Extracting rigid bodies...")
+        # print("Extracting rigid bodies...")
         if self.library not in RBCons.valid_libraries:
             raise ValueError(
                 "Invalid library specified."\
@@ -227,6 +226,45 @@ class RigidBodies:
                 pae_power=self.pae_power,
                 pae_cutoff=self.pae_cutoff,
                 random_seed=self.random_seed,
+            )
+
+        elif self.library == CommunityDetectionLibrary.PARIS:
+            pseudo_domains = domains_from_pae_matrix_paris(
+                pae_matrix,
+                pae_power=self.pae_power,
+                pae_cutoff=self.pae_cutoff,
+            )
+
+        elif self.library == CommunityDetectionLibrary.WSBM:
+            pseudo_domains = domains_from_pae_matrix_wsbm(
+                pae_matrix,
+                pae_power=self.pae_power,
+                pae_cutoff=self.pae_cutoff,
+            )
+
+        elif self.library == CommunityDetectionLibrary.SPAED:
+            pseudo_domains = domains_from_pae_matrix_spaed(
+                pae_path=self.data_file_path,
+                save_dir=save_dir,
+            )
+
+        elif self.library == CommunityDetectionLibrary.IGRAPH_AUTO:
+            pseudo_domains = domains_from_pae_matrix_igraph_auto(
+                pae_matrix,
+                pae_power=self.pae_power,
+                pae_cutoff=self.pae_cutoff,
+                graph_resolution=self.resolution,
+                random_seed=self.random_seed,
+                find_optimal_resolution=True,
+            )
+
+        elif self.library == CommunityDetectionLibrary.NETWORKX_AUTO:
+            pseudo_domains = domains_from_pae_matrix_networkx_auto(
+                pae_matrix,
+                pae_power=self.pae_power,
+                pae_cutoff=self.pae_cutoff,
+                graph_resolution=self.resolution,
+                find_optimal_resolution=True,
             )
 
         # domains is a list of lists
@@ -673,6 +711,7 @@ class RigidBodies:
         self,
         domains: List[Dict[str, List[Tuple[str, int]]]],
         output_dir: str,
+        color_scheme: ColorMapScheme.STANDARD,
     ) -> None:
         """ Show the rigid bodies on the PAE matrix plot as rectangular patches.
 
@@ -686,21 +725,29 @@ class RigidBodies:
             Directory to save the output plot.
         """
 
-        for rb_idx, rb_dict in enumerate(domains):
+        patch_list = []
 
-            pae_patches = PAEPatches(
-                num_to_idx=self.num_to_idx,
-                pae=self.pae,
-                lengths_dict=self.lengths_dict,
-                rb_idx=rb_idx,
-                af_offset=self.af_offset,
-            )
+        pae_patches = PAEPatches(
+            num_to_idx=self.num_to_idx,
+            pae=self.pae,
+            lengths_dict=self.lengths_dict,
+            af_offset=self.af_offset,
+        )
+
+        for rb_idx, rb_dict in enumerate(domains):
 
             # patches are the highlighted rectangles in the PAE matrix
             patches = pae_patches.extract_pae_patches(rb_dict=rb_dict)
-            pae_patches.plot_pae_patches(
-                patches=patches,
+            patch_list.append(patches)
+            # pae_patches.plot_pae_patches(
+            #     patches=patches,
+            #     output_dir=output_dir,
+            # )
+        if len(patch_list) > 0:
+            pae_patches.plot_all_pae_patches(
+                patches_list=patch_list,
                 output_dir=output_dir,
+                color_scheme=color_scheme,
             )
 
     def assess_rigid_bodies(
@@ -781,9 +828,6 @@ class PAEPatches:
     lengths_dict: Dict[str, int]
     """ Dictionary containing the chain lengths and total length."""
 
-    rb_idx: int
-    """ Rigid body index."""
-
     af_offset: Dict[str, List[int]] | None
     """ Offset describing start and end residue number for each chain in
     the predicted structure.\n
@@ -794,7 +838,6 @@ class PAEPatches:
         num_to_idx: Dict[str, Dict[int, str]],
         pae: np.ndarray,
         lengths_dict: Dict[str, int],
-        rb_idx: int,
         af_offset: Dict[str, List[int]] | None = None,
     ):
 
@@ -802,7 +845,6 @@ class PAEPatches:
         self.pae = pae
         self.lengths_dict = lengths_dict
         self.af_offset = af_offset
-        self.rb_idx = rb_idx
 
     def extract_pae_patches(self, rb_dict: Dict[str, List[Tuple[str, int]]]) -> List[List]:
         """ Extract PAE patches for the rigid body.
@@ -868,6 +910,7 @@ class PAEPatches:
 
     def plot_pae_patches(
         self,
+        rb_idx: int,
         patches: List[List],
         output_dir: str,
     ) -> None:
@@ -972,11 +1015,106 @@ class PAEPatches:
         )
 
         plt.savefig(
-            os.path.join(output_dir, f"rigid_body_{self.rb_idx}.{FileFormat.PNG}"),
+            os.path.join(output_dir, f"rigid_body_{rb_idx}.{FileFormat.PNG}"),
             transparent=True
         )
         plt.close(fig)
 
+    def plot_all_pae_patches(
+        self,
+        patches_list: List[List[List]],
+        output_dir: str,
+        color_scheme: ColorMapScheme.STANDARD,
+    ) -> None:
+        """ Show the PAE patches for all rigid bodies on the PAE matrix plot.
+
+        ## Arguments:
+
+        - **patches_list (list)**:<br />
+            List of patches for all rigid bodies in the format:
+            `[[[xy (tuple), height (int), width (int)], ...], ...]`.
+        - **output_dir (str)**:<br />
+            Directory where the output file will be saved.
+        """
+        from af_pipeline.utils.misc_utils import generate_cmap
+        patch_colors = generate_cmap(len(patches_list), scheme=color_scheme)
+
+        fig = plt.figure(figsize=(20, 20))
+        plt.rcParams['font.size'] = 16
+        plt.rcParams['axes.titlesize'] = 28
+        plt.rcParams['axes.labelsize'] = 22
+        plt.rcParams['xtick.labelsize'] = 13
+        plt.rcParams['ytick.labelsize'] = 13
+        plt.imshow(
+            self.pae,
+            # cmap="Greens_r",
+            cmap="Greys_r",
+            vmax=31.75,
+            vmin=0,
+            interpolation="nearest",
+            )
+
+        for i, patches in enumerate(patches_list):
+            for xy, h, w in patches:
+                rect = matplotlib.patches.Rectangle(
+                    xy,
+                    w,
+                    h,
+                    linewidth=0,
+                    # edgecolor="green",
+                    facecolor=patch_colors[i],
+                    alpha=0.5,
+                )
+                plt.gca().add_patch(rect)
+
+        cumu_len = 0
+        ticks = []
+        ticks_labels = []
+
+        for chain_id, p_length in self.lengths_dict.items():
+            if chain_id == MiscStrEnum.TOTAL:
+                continue
+
+            cumu_len += p_length
+
+            if cumu_len != self.pae.shape[1]:
+                plt.axhline(
+                    y=cumu_len,
+                    color='red',
+                    linestyle='--',
+                    linewidth=0.75,
+                )
+                plt.axvline(
+                    x=cumu_len,
+                    color='red',
+                    linestyle='--',
+                    linewidth=0.75,
+                )
+
+            if self.af_offset is not None:
+                ticks_labels.extend([
+                    f"\n{self.af_offset.get(chain_id, [1, 1])[0]}" ,
+                    f"{self.af_offset.get(chain_id, [1, 1])[1]}\n"
+                ])
+            else:
+                ticks_labels.extend([
+                    "\n1",
+                    f"{self.lengths_dict[chain_id]}\n"
+                ])
+
+            if cumu_len-p_length not in ticks:
+                ticks.extend([cumu_len-p_length, cumu_len])
+            else:
+                ticks.extend([cumu_len-p_length+1, cumu_len])
+
+        plt.xlim(0, self.pae.shape[0])
+        plt.ylim(0, self.pae.shape[1])
+
+        plt.gca().invert_yaxis()
+        plt.yticks(ticks, ticks_labels)
+
+        plt.savefig(os.path.join(output_dir, f"rigid_bodies_on_pae.png"), dpi=300, bbox_inches='tight')
+        plt.close()
 
 def save_rigid_bodies_txt(
     output_dir: str,

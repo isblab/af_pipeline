@@ -23,6 +23,7 @@ class ColorMapScheme(StrEnum):
     EARTH_TONE = auto()
     COOL_TONE = auto()
     CONTRASTING_NON_BRIGHT = auto()
+    WARM = auto()
     BINARY = auto()
 
 class BinaryColorMap(StrEnum):
@@ -95,6 +96,11 @@ class CommunityDetectionLibrary(StrEnum):
     IGRAPH = auto()
     NETWORKX = auto()
     LABEL_PROPAGATION = auto()
+    PARIS = auto()
+    WSBM = auto()
+    SPAED = auto()
+    IGRAPH_AUTO = auto()
+    NETWORKX_AUTO = auto()
 
 class FileFormat(StrEnum):
     """ File formats for input and output files."""
