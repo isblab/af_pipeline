@@ -780,6 +780,36 @@ def generate_cmap(
 
     return list(colors)
 
+def get_domains(delin):
+    domains = []
+    for i in str(delin).split(";"):
+        if (i == 'nan') | (i == ""): return []
+        reg = get_res_range_from_key(i)
+        domains += [reg]
+    return domains
+
+def calc_iou_per_domain(pred_dom: list[int], gt_dom: list[int]) -> float:
+    inter = len(set(pred_dom) & set(gt_dom))
+    union = len(set(pred_dom).union(gt_dom))
+    return inter / union
+
+def calc_ndo_per_domain(pred_dom: list[list[int]], gt_dom: list[list[int]]) -> float:
+    # calculate normalized domain overlap (NDO) for a single protein
+    inter = len(set(pred_dom) & set(gt_dom))
+    denom = max(len(set(pred_dom)), len(set(gt_dom)))
+    return inter / denom
+
+def domains_afp_to_spaed(afp_dom_txt):
+    if afp_dom_txt == "":
+        return ""
+
+    afp_dom_txt = afp_dom_txt.split("\n")
+    afp_dom_txt = [i for i in afp_dom_txt if "A:" in i]
+    afp_dom_txt = [i.split("A:")[1] for i in afp_dom_txt]
+    afp_dom_txt = [i.replace(",", ";") for i in afp_dom_txt]
+    afp_dom_txt = ";".join(afp_dom_txt)
+    return afp_dom_txt
+
 if __name__ == "__main__":
 
     import doctest
