@@ -7,9 +7,11 @@ import copy
 import time
 import string
 import warnings
+import openpyxl.worksheet.worksheet
 import numpy as np
 from typing import Any, Dict
 from collections import Counter
+from openpyxl.styles import Alignment
 from af_pipeline.constants.af_constants import (
     RES_SEPARATOR,
     RES_SPLITTER,
@@ -809,6 +811,52 @@ def domains_afp_to_spaed(afp_dom_txt):
     afp_dom_txt = [i.replace(",", ";") for i in afp_dom_txt]
     afp_dom_txt = ";".join(afp_dom_txt)
     return afp_dom_txt
+
+def merge_cells_in_column(
+    worksheet: openpyxl.worksheet.worksheet.Worksheet,
+    col_id: int,
+    reference_column: int
+):
+    """ Merge cells in a column based on cell values in reference column
+
+    if reference_column has same value for consecutive rows, merge the cells in
+    col_id for those rows
+
+    ## Arguments:
+
+    - **rows (list)**:<br />
+        List of rows in the worksheet
+
+    - **worksheet (openpyxl.worksheet.worksheet.Worksheet)**:<br />
+        The worksheet in which to merge cells
+
+    - **col_id (int)**:<br />
+        Column index (1-based) of the column to merge
+
+    - **reference_column (int)**:<br />
+        _description_
+    """
+    first_row = 2
+    total_rows = worksheet.max_row
+    while first_row <= total_rows + 1:
+        reference_id = worksheet.cell(first_row, reference_column).value
+        last_row = first_row
+        while (
+            last_row < total_rows + 1 and
+            worksheet.cell(last_row + 1, reference_column).value == reference_id
+        ):
+            last_row += 1
+        if last_row > first_row:
+            worksheet.merge_cells(
+                start_row=first_row,
+                start_column=col_id,
+                end_row=last_row,
+                end_column=col_id
+            )
+            worksheet.cell(first_row, col_id).alignment = Alignment(
+                vertical="center"
+            )
+        first_row = last_row + 1
 
 if __name__ == "__main__":
 
