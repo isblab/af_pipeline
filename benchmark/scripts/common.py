@@ -1,5 +1,6 @@
 import os
 import json
+import subprocess
 import pandas as pd
 from openpyxl import Workbook
 from collections import defaultdict
@@ -135,3 +136,61 @@ def generate_coverage_report(pdb_uniprot_map, coverage_cutoff, save_path):
     workbook.save(save_path)
 
     return filtered_pdb_ids
+
+def dockq_cli(
+    native_file:str,
+    model_file: str,
+    out_file: str,
+) -> float:
+    """
+    Use the DockQ CLI for computing the DockQ between the native and model structures.
+    This computes the optimal alignment by itself and does not require remapping the chains
+        in the input structures.
+    We just read the Total DockQ line. Example,
+        Total DockQ over 3 native interfaces: 0.653 with BAC:ABC model:native mapping
+
+    Inputs:
+    ----------
+    native_file: path to the native structure file.
+    model_file: path to the model structure file.
+    out_file: path to the file for redirecting the DockQ output.
+    """
+    env = os.environ.copy()
+    env["PATH"] = "/home/omg/.conda/envs/dock_q/bin:" + env["PATH"]
+    env["CONDA_PREFIX"] = "/home/omg/.conda/envs/dock_q"
+    os.makedirs(os.path.dirname(out_file), exist_ok=True)
+    cmd = [
+        "DockQ",
+        f"{model_file}",
+        f"{native_file}",
+        "--short"
+    ]
+
+    if os.path.exists(out_file):
+        with open(out_file, "r") as f:
+            for line in f.readlines():
+                if "Total DockQ over " in line:
+                    dockq = float( line.strip().split( ": " )[1][:3] )
+                    return dockq
+    else:
+        os.makedirs(os.path.dirname(out_file), exist_ok=True)
+        results = subprocess.run(
+            cmd,
+            stdout=open(out_file, "w"),
+            stderr=subprocess.PIPE,
+            env=env
+        )
+
+        if results.returncode != 0:
+            print(f"DockQ failed for {model_file} vs {native_file}. Error: {results.stderr.decode('utf-8')}")
+            dockq = 0.0
+        else:
+            with open(out_file, "r") as f:
+                for line in f.readlines():
+                    if "Total DockQ over " in line:
+                        dockq = float( line.strip().split( ": " )[1][:3] )
+
+        # cmd = ["rm", f"{out_file}"]
+        # subprocess.run(cmd)
+
+    return dockq

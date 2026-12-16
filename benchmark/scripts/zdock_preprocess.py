@@ -1,8 +1,13 @@
 import argparse
 import os
 import json
+import openpyxl
 import pandas as pd
+import Bio
+from Bio.PDB import MMCIFParser, PDBParser
+from Bio.PDB.PDBIO import PDBIO
 from IMP_Toolbox.sequence.sequence import query_uniprot_api_for_lengths
+from af_pipeline.utils.misc_utils import merge_cells_in_column
 
 import sys
 BENCHMARK_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -11,6 +16,7 @@ from scripts.common import (
     query_pdb_api_for_info,
     process_pdb_api_result,
     generate_coverage_report,
+    dockq_cli,
 )
 
 def main(args: argparse.Namespace):
@@ -68,6 +74,98 @@ def main(args: argparse.Namespace):
         coverage_cutoff=args.coverage_cutoff,
         save_path=os.path.join(args.output_dir, "zdock_preprocessed_lengths.xlsx")
     )
+    pred_dir = os.path.join(
+        BENCHMARK_DIR,
+        "datasets/zdock_preprocessed/BM5.5_het_preds/AF2_BM5.5_het_preds"
+    )
+    gt_dir = os.path.join(
+        BENCHMARK_DIR,
+        "datasets/zdock_preprocessed/gt/benchmark5.5"
+    )
+    processed_gt_dir = os.path.join(
+        BENCHMARK_DIR,
+        "datasets/zdock_preprocessed/gt/benchmark5.5_processed"
+    )
+    dockq_scores = {}
+    for pdb_id in filtered_pdb_ids:
+        gt_pdb_l_path = os.path.join(gt_dir, "structures", f"{pdb_id}_l_b.pdb")
+        gt_pdb_r_path = os.path.join(gt_dir, "structures", f"{pdb_id}_r_b.pdb")
+        processed_gt_pdb_path = os.path.join(processed_gt_dir, f"{pdb_id}_gt.pdb")
+        if os.path.exists(gt_pdb_l_path) and os.path.exists(gt_pdb_r_path):
+            print(f"Processing {pdb_id}: Found both chains in GT directory.")
+            os.makedirs(processed_gt_dir, exist_ok=True)
+            # make a single PDB file with both chains
+            if not os.path.exists(processed_gt_pdb_path):
+                parser = PDBParser(QUIET=True)
+                structure_l = parser.get_structure(f"{pdb_id}_l", gt_pdb_l_path)
+                structure_r = parser.get_structure(f"{pdb_id}_r", gt_pdb_r_path)
+                io = PDBIO()
+                io.set_structure(structure_l)
+                # add structure_r as new chain
+                for model in structure_r:
+                    for chain in model:
+                        structure_l[0].add(chain)
+                io.set_structure(structure_l)
+                io.save(processed_gt_pdb_path)
+
+        pred_pdb_path = os.path.join(pred_dir, pdb_id, "ranked_0.pdb")
+        if not os.path.exists(pred_pdb_path) or not os.path.exists(processed_gt_pdb_path):
+            dockq_scores[pdb_id] = 0
+        else:
+            dockq_score = dockq_cli(
+                native_file=processed_gt_pdb_path,
+                model_file=pred_pdb_path,
+                out_file=os.path.join(args.output_dir, "dockq", f"{pdb_id}_dockq.txt")
+            )
+            dockq_scores[pdb_id] = dockq_score
+
+    # filter by dockq cutoff
+    filtered_pdb_ids = [
+        pdb_id for pdb_id in filtered_pdb_ids
+        if dockq_scores.get(pdb_id, 0) >= args.dockq_cutoff
+    ]
+    print(len(filtered_pdb_ids), f"PDB IDs with DockQ >= {args.dockq_cutoff}:", filtered_pdb_ids)
+
+    filtered_df = openpyxl.load_workbook(
+        os.path.join(args.output_dir, "zdock_preprocessed_lengths.xlsx"),
+        read_only=False
+    )
+    worksheet = filtered_df.active
+    # add DockQ scores to the worksheet
+    worksheet.cell(row=1, column=9, value="DockQ")
+    for row in range(2, worksheet.max_row + 1):
+        pdb_id = worksheet.cell(row=row, column=1).value
+        dockq_score = dockq_scores.get(pdb_id, 0)
+        worksheet.cell(row=row, column=9, value=dockq_score)
+    # unmerge pdb_id cells in column 1
+    for cell_range in list(worksheet.merged_cells.ranges):
+        if cell_range.min_col == 1 and cell_range.max_col == 1:
+            top_value = worksheet.cell(row=cell_range.min_row, column=1).value
+            worksheet.unmerge_cells(str(cell_range))
+            for row in range(cell_range.min_row, cell_range.max_row + 1):
+                worksheet.cell(row=row, column=1, value=top_value)
+
+    # remove rows that don't have filtered pdb_ids
+    rows_to_remove = []
+    for row in range(2, worksheet.max_row + 1):
+        pdb_id = worksheet.cell(row=row, column=1).value
+        if pdb_id not in filtered_pdb_ids:
+            rows_to_remove.append(row)
+    for row in reversed(rows_to_remove):
+        worksheet.delete_rows(row, 1)
+
+    # merge cells in column 9 based on column 1
+    merge_cells_in_column(
+        worksheet=worksheet,
+        col_id=9,
+        reference_column=1
+    )
+    merge_cells_in_column(
+        worksheet=worksheet,
+        col_id=1,
+        reference_column=1
+    )
+    filtered_df.save(os.path.join(args.output_dir, "zdock_preprocessed_lengths.xlsx"))
 
 if __name__ == "__main__":
 
@@ -85,15 +183,21 @@ if __name__ == "__main__":
         help="Directory to save the preprocessed output files",
     )
     parser.add_argument(
-        "--overwrite",
-        action="store_true",
-        help="Overwrite existing output files",
+        "--dockq_cutoff",
+        type=float,
+        default=0.49,
+        help="DockQ cutoff for filtering PDB IDs",
     )
     parser.add_argument(
         "--coverage_cutoff",
         type=float,
         default=60,
         help="Coverage cutoff for filtering PDB IDs",
+    )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Overwrite existing output files",
     )
     args = parser.parse_args()
 
