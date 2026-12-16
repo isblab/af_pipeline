@@ -115,13 +115,12 @@ def main(args):
 
     df = pd.read_csv(args.c2q_csv, header=0)
     df = df[df["model"].str.contains("model_0")]
+    print(f"Filtered {len(df)} rows for model_0 from C2Q CSV")
     df = df[df["DockQ"] >= dockq_cutoff]
-    print(df[df["model"] == "fold_7qrg_model_0"])
     print(f"Filtered {len(df)} rows based on DockQ cutoff of {dockq_cutoff}")
 
     model_ids = df["model"].tolist()
     pdb_ids = [model_id.split("_")[1] for model_id in model_ids]
-    print(pdb_ids)
 
     results = query_pdb_api_for_info(
         pdb_ids=pdb_ids,
@@ -145,11 +144,20 @@ def main(args):
         with open(json_path, "w") as f:
             json.dump(uniprot_seq_lengths, f, indent=4)
 
+    bad_pdbs = []
     for pdb_id, uniprot_ids in pdb_uniprot_map.items():
         for uniprot_id in uniprot_ids:
             uniprot_accession = uniprot_id["uniprot_accession"]
             length_from_uniprot = uniprot_seq_lengths.get(uniprot_accession, None)
+            if length_from_uniprot is None: # accessions removed from uniprot
+                bad_pdbs.append(pdb_id)
             uniprot_id["uniprot_seq_length"] = length_from_uniprot
+
+    pdb_uniprot_map = {
+        pdb_id: uniprot_ids
+        for pdb_id, uniprot_ids in pdb_uniprot_map.items()
+        if pdb_id not in bad_pdbs
+    }
 
     filtered_pdb_ids = generate_coverage_report(
         pdb_uniprot_map=pdb_uniprot_map,
@@ -203,13 +211,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--coverage_cutoff",
         type=float,
-        default=60,
+        default=80,
         help="Coverage cutoff for filtering PDB IDs",
     )
     parser.add_argument(
         "--dockq_cutoff",
         type=float,
-        default=0.23,
+        default=0.49,
         help="DockQ cutoff for filtering PDB IDs",
     )
     parser.add_argument(

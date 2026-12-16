@@ -88,6 +88,8 @@ def process_pdb_api_result(results: dict) -> dict:
 def generate_coverage_report(pdb_uniprot_map, coverage_cutoff, save_path):
     df_rows = []
     for pdb_id, uniprot_ids in pdb_uniprot_map.items():
+        if len(uniprot_ids) != 2:
+            continue  # Skip if not a dimer
         for uniprot_id in uniprot_ids:
             uniprot_accession = uniprot_id["uniprot_accession"]
             source_organism = uniprot_id["source_organism"]
@@ -116,11 +118,11 @@ def generate_coverage_report(pdb_uniprot_map, coverage_cutoff, save_path):
 
     filtered_df_rows = []
     for pdb_id, group in pd.DataFrame(df_rows).groupby("pdb_id"):
-        if all(row["coverage"] <= coverage_cutoff for _, row in group.iterrows()):
+        if any(row["coverage"] <= coverage_cutoff for _, row in group.iterrows()):
             filtered_df_rows.extend(group.to_dict("records"))
 
     filtered_pdb_ids = {row["pdb_id"] for row in filtered_df_rows}
-    print(len(filtered_pdb_ids), f"PDB IDs with coverage <= {coverage_cutoff}%:", filtered_pdb_ids)
+    print(len(filtered_pdb_ids), f"PDB IDs with coverage <= {coverage_cutoff}%")
 
     worksheet = workbook.active
     worksheet.append(columns)

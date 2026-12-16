@@ -38,8 +38,7 @@ def main(args: argparse.Namespace):
         "AS"
     ])]
     pdb_ids = df["Complex"].str.split(":", expand=True)[0].str.split("_", expand=True)[0].tolist()
-    print(len(pdb_ids), "PDB IDs from ZDOCK output:", pdb_ids)
-    print(pdb_ids)
+    print(len(pdb_ids), "PDB IDs from ZDOCK output")
 
     results = query_pdb_api_for_info(
         pdb_ids=pdb_ids,
@@ -92,7 +91,6 @@ def main(args: argparse.Namespace):
         gt_pdb_r_path = os.path.join(gt_dir, "structures", f"{pdb_id}_r_b.pdb")
         processed_gt_pdb_path = os.path.join(processed_gt_dir, f"{pdb_id}_gt.pdb")
         if os.path.exists(gt_pdb_l_path) and os.path.exists(gt_pdb_r_path):
-            print(f"Processing {pdb_id}: Found both chains in GT directory.")
             os.makedirs(processed_gt_dir, exist_ok=True)
             # make a single PDB file with both chains
             if not os.path.exists(processed_gt_pdb_path):
@@ -124,7 +122,7 @@ def main(args: argparse.Namespace):
         pdb_id for pdb_id in filtered_pdb_ids
         if dockq_scores.get(pdb_id, 0) >= args.dockq_cutoff
     ]
-    print(len(filtered_pdb_ids), f"PDB IDs with DockQ >= {args.dockq_cutoff}:", filtered_pdb_ids)
+    print(len(filtered_pdb_ids), f"PDB IDs with DockQ >= {args.dockq_cutoff}")
 
     filtered_df = openpyxl.load_workbook(
         os.path.join(args.output_dir, "zdock_preprocessed_lengths.xlsx"),
@@ -191,7 +189,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--coverage_cutoff",
         type=float,
-        default=60,
+        default=80,
         help="Coverage cutoff for filtering PDB IDs",
     )
     parser.add_argument(
