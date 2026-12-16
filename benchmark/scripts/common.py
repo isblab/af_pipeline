@@ -24,6 +24,7 @@ def query_pdb_api_for_info(
             "polymer_entities.polymer_entity_instances.rcsb_polymer_entity_instance_container_identifiers.auth_asym_id",
             "polymer_entities.rcsb_entity_source_organism.ncbi_scientific_name",
             "polymer_entities.rcsb_entity_source_organism.ncbi_taxonomy_id",
+            "polymer_entities.rcsb_polymer_entity.rcsb_source_taxonomy_count",
             "polymer_entities.rcsb_polymer_entity_container_identifiers.entity_id",
             "polymer_entities.rcsb_polymer_entity_container_identifiers.reference_sequence_identifiers.database_accession",
             "polymer_entities.rcsb_polymer_entity_container_identifiers.reference_sequence_identifiers.database_name"
@@ -49,11 +50,17 @@ def process_pdb_api_result(results: dict) -> dict:
     for hit in hits:
         pdb_id = hit.get("rcsb_id")
         entities = hit.get("polymer_entities", [])
+        complex_size = 0
         for entity in entities:
             seq_length = entity.get("entity_poly", {}).get("rcsb_sample_sequence_length", None)
             uniprot_ids = entity.get("rcsb_polymer_entity_container_identifiers", {}).get("reference_sequence_identifiers", [])
             if uniprot_ids is None:
                 continue
+
+            taxonomy_count = entity.get("rcsb_polymer_entity", {}).get("rcsb_source_taxonomy_count", 0)
+            if taxonomy_count > 1:
+                continue  # Skip if the entity is chimeric
+
             source_organisms = []
             tax_ids = []
             sources = entity.get("rcsb_entity_source_organism", [])
@@ -66,6 +73,7 @@ def process_pdb_api_result(results: dict) -> dict:
 
             chain_ids = []
             entity_instances = entity.get("polymer_entity_instances", [])
+            complex_size += len(entity_instances)*seq_length if seq_length is not None else 0
             if entity_instances:
                 for instance in entity_instances:
                     auth_asym_id = instance.get("rcsb_polymer_entity_instance_container_identifiers", {}).get("auth_asym_id", None)
@@ -80,15 +88,16 @@ def process_pdb_api_result(results: dict) -> dict:
                         "source_organism": ",".join(source_organisms),
                         "taxonomy_id": "|".join(tax_ids),
                         "pdb_seq_length": seq_length,
+                        "pdb_complex_size": complex_size,
                         "chain_ids": "|".join(chain_ids)
                     })
 
     return pdb_uniprot_map
 
-def generate_coverage_report(pdb_uniprot_map, coverage_cutoff, save_path):
+def generate_coverage_report(pdb_uniprot_map, coverage_cutoff, save_path, only_dimers=True, filter_by_size=None):
     df_rows = []
     for pdb_id, uniprot_ids in pdb_uniprot_map.items():
-        if len(uniprot_ids) != 2:
+        if len(uniprot_ids) != 2 and only_dimers:
             continue  # Skip if not a dimer
         for uniprot_id in uniprot_ids:
             uniprot_accession = uniprot_id["uniprot_accession"]
@@ -96,25 +105,35 @@ def generate_coverage_report(pdb_uniprot_map, coverage_cutoff, save_path):
             chain_ids = uniprot_id["chain_ids"]
             tax_id = uniprot_id["taxonomy_id"]
             seq_length = uniprot_id["pdb_seq_length"]
+            complex_size = uniprot_id["pdb_complex_size"]
+            uniprot_complex_size = uniprot_id.get("uniprot_complex_size", 0)
             length_from_uniprot = uniprot_id["uniprot_seq_length"]
             coverage = (seq_length / length_from_uniprot) * 100 if length_from_uniprot else None
-            df_rows.append({
+            if filter_by_size is not None and uniprot_complex_size > filter_by_size:
+                continue  # Skip if complex size exceeds the filter limit
+            dict_to_add = {
                 "pdb_id": pdb_id,
                 "uniprot_accession": uniprot_accession,
                 "source_organism": source_organism,
                 "taxonomy_id": tax_id,
                 "pdb_seq_length": seq_length,
+                "pdb_complex_size": complex_size,
                 "uniprot_seq_length": length_from_uniprot,
                 "chain_ids": chain_ids,
                 "coverage": coverage,
-            })
+            }
+            if filter_by_size:
+                dict_to_add["uniprot_complex_size"] = uniprot_complex_size
+            df_rows.append(dict_to_add)
 
     workbook = Workbook()
     columns = [
         "pdb_id", "uniprot_accession",
         "source_organism", "taxonomy_id", "chain_ids",
-        "pdb_seq_length", "uniprot_seq_length", "coverage"
+        "pdb_seq_length", "uniprot_seq_length", "coverage", "pdb_complex_size"
     ]
+    if filter_by_size:
+        columns.append("uniprot_complex_size")
 
     filtered_df_rows = []
     for pdb_id, group in pd.DataFrame(df_rows).groupby("pdb_id"):
