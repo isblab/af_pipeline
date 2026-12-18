@@ -1,22 +1,21 @@
 import argparse
 import os
 import json
-import pandas as pd
-from collections import defaultdict
-from rcsbapi.data import DataQuery as Query
-import numpy as np
 import zipfile
-from af_pipeline.utils.misc_utils import merge_cells_in_column
-from IMP_Toolbox.sequence.sequence import query_uniprot_api_for_lengths
+import numpy as np
+import pandas as pd
+from pathlib import Path
+from Bio.PDB import FastMMCIFParser
 
 import sys
 BENCHMARK_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(BENCHMARK_DIR)
-from scripts.common import (
-    query_pdb_api_for_info,
-    process_pdb_api_result,
-    generate_coverage_report,
-)
+from scripts.common import BenchmarkProcessor
+
+C2Q = {
+    "pae_json_dir": Path(BENCHMARK_DIR) / "datasets/c2q_preprocessed/combined_json",
+    "model_dir": Path(BENCHMARK_DIR) / "datasets/c2q_preprocessed/models",
+}
 
 def get_chain_lengths_from_cif(cif_path: str) -> dict:
     """ Get chain lengths from a CIF file
@@ -30,7 +29,6 @@ def get_chain_lengths_from_cif(cif_path: str) -> dict:
     - **dict**:<br />
         Dictionary with chain IDs as keys and lengths as values
     """
-    from Bio.PDB import FastMMCIFParser
 
     parser = FastMMCIFParser(QUIET=True)
     structure = parser.get_structure("structure", cif_path)
@@ -102,96 +100,97 @@ def get_count_above_cutoff(min_pae: np.ndarray, cutoff: float) -> int:
     count_above_cutoff = np.sum(min_pae > cutoff)
     return count_above_cutoff
 
-# Incorrect (Fnat < 0.1 or (LRMS > 10 and iRMS > 4.0)), 
+# Incorrect (Fnat < 0.1 or (LRMS > 10 and iRMS > 4.0)),
 # Acceptable ((Fnat ≥ 0.1 and Fnat < 0.3) and (LRMS ≤ 10.0 or iRMS ≤ 4.0) or (Fnat ≥ 0.3 and LRMS > 5.0 and iRMS > 2.0)),
-# Medium ((Fnat ≥ 0.3 and Fnat < 0.5) and (LRMS ≤ 5.0 or iRMS ≤ 2.0) or (Fnat ≥ 0.5 and LRMS > 1.0 and iRMS > 1.0)), or 
-# High (Fnat ≥ 0.5 and (LRMS ≤ 1.0 or iRMS ≤ 1.0)) 
+# Medium ((Fnat ≥ 0.3 and Fnat < 0.5) and (LRMS ≤ 5.0 or iRMS ≤ 2.0) or (Fnat ≥ 0.5 and LRMS > 1.0 and iRMS > 1.0)), or
+# High (Fnat ≥ 0.5 and (LRMS ≤ 1.0 or iRMS ≤ 1.0))
 
-def main(args):
-    output_dir = args.output_dir
+def parse_input(
+    c2q_csv: str,
+    dockq_cutoff: float | None = None
+) -> list:
+    """ Parse the input csv file 'af3_DockQ.csv'
+    It also filters rows based on the DockQ cutoff if provided
+
+    ## Arguments:
+
+    - **c2q_csv (str)**:<br />
+        Path to the input csv file
+
+    - **dockq_cutoff (float)**:<br />
+        DockQ cutoff for filtering rows. If None, no filtering is applied.
+
+    ## Returns:
+
+    - **list**:<br />
+        List of PDB IDs after filtering
+    """
+
+    df = pd.read_csv(c2q_csv, header=0)
+    df = df[df["model"].str.contains("model_0")]
+    print(f"Filtered {len(df)} rows for model_0 from C2Q CSV")
+    if dockq_cutoff is not None:
+        df = df[df["DockQ"] >= dockq_cutoff]
+        print(f"Filtered {len(df)} rows based on DockQ cutoff of {dockq_cutoff}")
+    model_ids = df["model"].tolist()
+    pdb_ids = [model_id.split("_")[1] for model_id in model_ids]
+    return pdb_ids
+
+def main(args: argparse.Namespace):
+
+    c2q_csv = Path(args.c2q_csv)
+    output_dir = Path(args.output_dir)
     dockq_cutoff = args.dockq_cutoff
+    coverage_cutoff = args.coverage_cutoff
+    overwrite = args.overwrite
 
     os.makedirs(output_dir, exist_ok=True)
 
-    df = pd.read_csv(args.c2q_csv, header=0)
-    df = df[df["model"].str.contains("model_0")]
-    print(f"Filtered {len(df)} rows for model_0 from C2Q CSV")
-    df = df[df["DockQ"] >= dockq_cutoff]
-    print(f"Filtered {len(df)} rows based on DockQ cutoff of {dockq_cutoff}")
+    pdb_ids = parse_input(c2q_csv=c2q_csv, dockq_cutoff=dockq_cutoff)
 
-    model_ids = df["model"].tolist()
-    pdb_ids = [model_id.split("_")[1] for model_id in model_ids]
-
-    results = query_pdb_api_for_info(
-        pdb_ids=pdb_ids,
-        json_path=os.path.join(args.output_dir, "c2q_preprocessed.json"),
-        overwrite=args.overwrite
+    benchmark_processor = BenchmarkProcessor(
+        identifiers=pdb_ids,
+        coverage_cutoff=coverage_cutoff,
+        return_type="entry",
+        output_dir=output_dir,
     )
 
-    pdb_uniprot_map = process_pdb_api_result(results=results)
-    all_uniprot_ids = list({
-        uniprot_id["uniprot_accession"]
-        for uniprot_ids in pdb_uniprot_map.values()
-        for uniprot_id in uniprot_ids
-    })
-
-    json_path = os.path.join(args.output_dir, "uniprot_seq_lengths.json")
-    if os.path.exists(json_path) and not args.overwrite:
-        with open(json_path, "r") as f:
-            uniprot_seq_lengths = json.load(f)
-    else:
-        uniprot_seq_lengths = query_uniprot_api_for_lengths(uniprot_ids=all_uniprot_ids)
-        with open(json_path, "w") as f:
-            json.dump(uniprot_seq_lengths, f, indent=4)
-
-    bad_pdbs = []
-    for pdb_id, uniprot_ids in pdb_uniprot_map.items():
-        for uniprot_id in uniprot_ids:
-            uniprot_accession = uniprot_id["uniprot_accession"]
-            length_from_uniprot = uniprot_seq_lengths.get(uniprot_accession, None)
-            if length_from_uniprot is None: # accessions removed from uniprot
-                bad_pdbs.append(pdb_id)
-            uniprot_id["uniprot_seq_length"] = length_from_uniprot
-
-    pdb_uniprot_map = {
-        pdb_id: uniprot_ids
-        for pdb_id, uniprot_ids in pdb_uniprot_map.items()
-        if pdb_id not in bad_pdbs
-    }
-
-    filtered_pdb_ids = generate_coverage_report(
-        pdb_uniprot_map=pdb_uniprot_map,
-        coverage_cutoff=args.coverage_cutoff,
-        save_path=os.path.join(args.output_dir, "c2q_preprocessed_lengths.xlsx")
+    # report_path = output_dir / f"c2q_preprocessed_lengths.xlsx"
+    filtered_pdb_ids = benchmark_processor.process(
+        output_dir=output_dir,
+        prefix="c2q",
+        overwrite=overwrite,
+        only_heterodimers=True,
     )
 
-    pae_json_dir = "/home/omg/Projects/c2qscore/models_scores/benchmark_set/af3/combined_json"
-    model_dir = "/home/omg/Projects/c2qscore/models_scores/benchmark_set/af3/models"
+    # pae_json_dir = C2Q["pae_json_dir"]
+    # model_dir = C2Q["model_dir"]
 
-    min_pae_cutoff = 5
-    min_pae_dict = {}
+    # min_pae_cutoff = 5
+    # min_pae_dict = {}
 
-    for pdb_id in filtered_pdb_ids:
-        json_zip = os.path.join(pae_json_dir, f"fold_{pdb_id.lower()}_model_0_combined_json.json.zip")
-        cif_path = os.path.join(model_dir, f"fold_{pdb_id.lower()}_model_0.cif")
-        if json_zip.endswith(".zip"):
-            json_zip_path = os.path.join(pae_json_dir, json_zip)
-            with zipfile.ZipFile(json_zip_path, 'r') as zip_ref:
-                with zip_ref.open(zip_ref.namelist()[0]) as json_file:
-                    data = json.load(json_file)
-                    pae_mat = np.array(data["pae"])
-                    min_pae = get_min_pae(pae_mat, cif_path)
-                    count_below_cutoff = get_count_below_cutoff(min_pae, min_pae_cutoff)
-                    min_pae_dict[pdb_id] = {
-                        "size": len(min_pae),
-                        "count_below_cutoff": int(count_below_cutoff),
-                        "fraction_below_cutoff": float(count_below_cutoff / len(min_pae)) if len(min_pae) > 0 else None
-                    }
+    # for pdb_id in filtered_pdb_ids:
+    #     json_zip = os.path.join(pae_json_dir, f"fold_{pdb_id.lower()}_model_0_combined_json.json.zip")
+    #     cif_path = os.path.join(model_dir, f"fold_{pdb_id.lower()}_model_0.cif")
+    #     if json_zip.endswith(".zip"):
+    #         json_zip_path = os.path.join(pae_json_dir, json_zip)
+    #         with zipfile.ZipFile(json_zip_path, 'r') as zip_ref:
+    #             with zip_ref.open(zip_ref.namelist()[0]) as json_file:
+    #                 data = json.load(json_file)
+    #                 pae_mat = np.array(data["pae"])
+    #                 min_pae = get_min_pae(pae_mat, cif_path)
+    #                 count_below_cutoff = get_count_below_cutoff(min_pae, min_pae_cutoff)
+    #                 min_pae_dict[pdb_id] = {
+    #                     "size": len(min_pae),
+    #                     "count_below_cutoff": int(count_below_cutoff),
+    #                     "fraction_below_cutoff": float(count_below_cutoff / len(min_pae)) if len(min_pae) > 0 else None
+    #                 }
 
-    min_pae_df = pd.DataFrame.from_dict(min_pae_dict, orient="index")
-    min_pae_df.index.name = "pdb_id"
-    min_pae_save_path = os.path.join(args.output_dir, "c2q_preprocessed_min_pae_summary.xlsx")
-    min_pae_df.to_excel(min_pae_save_path)
+    # min_pae_df = pd.DataFrame.from_dict(min_pae_dict, orient="index")
+    # min_pae_df.index.name = "pdb_id"
+    # min_pae_save_path = os.path.join(args.output_dir, "c2q_preprocessed_min_pae_summary.xlsx")
+    # min_pae_df.to_excel(min_pae_save_path)
+
 
 if __name__ == "__main__":
 
@@ -199,13 +198,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--c2q_csv",
         type=str,
-        default="../input/af3_DockQ.csv",
+        default=f"{BENCHMARK_DIR}/input/c2q/af3_DockQ.csv",
         help="Path to the C2Q output CSV file",
     )
     parser.add_argument(
         "--output_dir",
         type=str,
-        default="../datasets/c2q_preprocessed",
+        default=f"{BENCHMARK_DIR}/datasets/c2q_preprocessed",
         help="Directory to save the preprocessed output files",
     )
     parser.add_argument(

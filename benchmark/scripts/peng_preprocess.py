@@ -1,22 +1,12 @@
-import argparse
 import os
-import json
+import argparse
 import pandas as pd
-from collections import defaultdict
-from rcsbapi.data import DataQuery as Query
-import numpy as np
-import zipfile
-from af_pipeline.utils.misc_utils import merge_cells_in_column
-from IMP_Toolbox.sequence.sequence import query_uniprot_api_for_lengths
+from pathlib import Path
 
 import sys
 BENCHMARK_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(BENCHMARK_DIR)
-from scripts.common import (
-    query_pdb_api_for_info,
-    process_pdb_api_result,
-    generate_coverage_report,
-)
+from scripts.common import BenchmarkProcessor
 
 TABLES = {
     "S4": {
@@ -39,71 +29,53 @@ TABLES = {
     }
 }
 
-def main(args: argparse.Namespace, table: str = TABLES["S4"]):
-    os.makedirs(args.output_dir, exist_ok=True)
+def parse_input(
+    table: dict,
+    peng_supmat_dir: Path,
+    dockq_cutoff: float | None = None
+):
+
     table_name = table["name"]
     last_row = table["last_row"]
     header_rows = table["header_rows"]
-
     df = pd.read_excel(
-        os.path.join(args.peng_supmat_dir, table_name),
+        os.path.join(peng_supmat_dir, table_name),
         header=header_rows,
         nrows=last_row-len(header_rows),
     )
     print(f"Loaded {len(df)} rows from {table_name}")
-    df = df[df[table["columns"]["dockq"]] >= args.dockq_cutoff]
-    print(f"Filtered {len(df)} rows based on DockQ cutoff of {args.dockq_cutoff}")
-
+    if dockq_cutoff is not None:
+        df = df[df[table["columns"]["dockq"]] >= dockq_cutoff]
+        print(f"Filtered {len(df)} rows based on DockQ cutoff of {dockq_cutoff}")
     pdb_ids = df[table["columns"]["pdb_id"]].tolist()
+    return pdb_ids
 
-    results = query_pdb_api_for_info(
-        pdb_ids=pdb_ids,
-        json_path=os.path.join(args.output_dir, f"peng_{table["name"].split(" ")[1]}_preprocessed.json"),
-        overwrite=args.overwrite
+def main(args: argparse.Namespace, table: str = TABLES["S4"]):
+
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    table_id = table["name"].split(" ")[1]
+
+    pdb_ids = parse_input(
+        table=table,
+        peng_supmat_dir=Path(args.peng_supmat_dir),
+        dockq_cutoff=args.dockq_cutoff,
     )
 
-    pdb_uniprot_map = process_pdb_api_result(results=results)
-    all_uniprot_ids = list({
-        uniprot_id["uniprot_accession"]
-        for uniprot_ids in pdb_uniprot_map.values()
-        for uniprot_id in uniprot_ids
-    })
-
-    json_path = os.path.join(args.output_dir, f"uniprot_seq_lengths_{table["name"].split(" ")[1]}.json")
-    if os.path.exists(json_path) and not args.overwrite:
-        with open(json_path, "r") as f:
-            uniprot_seq_lengths = json.load(f)
-    else:
-        uniprot_seq_lengths = query_uniprot_api_for_lengths(uniprot_ids=all_uniprot_ids)
-        with open(json_path, "w") as f:
-            json.dump(uniprot_seq_lengths, f, indent=4)
-
-    bad_pdbs = []
-    for pdb_id, uniprot_ids in pdb_uniprot_map.items():
-        for uniprot_id in uniprot_ids:
-            uniprot_accession = uniprot_id["uniprot_accession"]
-            length_from_uniprot = uniprot_seq_lengths.get(uniprot_accession, None)
-            if length_from_uniprot is None: # accessions removed from uniprot
-                bad_pdbs.append(pdb_id)
-            uniprot_id["uniprot_seq_length"] = length_from_uniprot
-            chain_ids = uniprot_id.get("chain_ids", "").split("|")
-            if "uniprot_complex_size" not in uniprot_id:
-                uniprot_id["uniprot_complex_size"] = length_from_uniprot*len(chain_ids) if length_from_uniprot is not None else 0
-            else:
-                uniprot_id["uniprot_complex_size"] += length_from_uniprot*len(chain_ids) if length_from_uniprot is not None else 0
-
-    pdb_uniprot_map = {
-        pdb_id: uniprot_ids
-        for pdb_id, uniprot_ids in pdb_uniprot_map.items()
-        if pdb_id not in bad_pdbs
-    }
-
-    filtered_pdb_ids = generate_coverage_report(
-        pdb_uniprot_map=pdb_uniprot_map,
+    benchmark_processor = BenchmarkProcessor(
+        identifiers=pdb_ids,
         coverage_cutoff=args.coverage_cutoff,
-        save_path=os.path.join(args.output_dir, f"peng_{table["name"].split(" ")[1]}_preprocessed_lengths.xlsx"),
-        only_dimers=False,
+        return_type="assembly",
+        output_dir=output_dir,
+    )
+
+    filtered_pdb_ids = benchmark_processor.process(
+        output_dir=output_dir,
+        prefix=f"peng_{table_id}",
         filter_by_size=5120,
+        only_heterodimers=False,
+        overwrite=args.overwrite,
+        filter_on_d_identifiers=lambda x: [id for id in x if id.endswith("-1")],
     )
 
 if __name__ == "__main__":
@@ -112,13 +84,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--peng_supmat_dir",
         type=str,
-        default="../input/supplementary_material_bbaf616",
+        default=f"{BENCHMARK_DIR}/input/peng/supplementary_material_bbaf616",
         help="Directory containing the supplementary material files from Peng et al. 2025",
     )
     parser.add_argument(
         "--output_dir",
         type=str,
-        default="../datasets/peng_preprocessed",
+        default=f"{BENCHMARK_DIR}/datasets/peng_preprocessed",
         help="Directory to save the preprocessed output files",
     )
     parser.add_argument(

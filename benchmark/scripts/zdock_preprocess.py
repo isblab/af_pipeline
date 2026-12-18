@@ -1,33 +1,45 @@
-import argparse
 import os
-import json
-import openpyxl
+import argparse
 import pandas as pd
-import Bio
-from Bio.PDB import MMCIFParser, PDBParser
+from pathlib import Path
+from Bio.PDB import PDBParser
 from Bio.PDB.PDBIO import PDBIO
-from IMP_Toolbox.sequence.sequence import query_uniprot_api_for_lengths
-from af_pipeline.utils.misc_utils import merge_cells_in_column
 
 import sys
 BENCHMARK_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(BENCHMARK_DIR)
 from scripts.common import (
-    query_pdb_api_for_info,
-    process_pdb_api_result,
-    generate_coverage_report,
-    dockq_cli,
+    BenchmarkProcessor,
+    compute_dockq_scores,
 )
 
-def main(args: argparse.Namespace):
+ZDOCK = {
+    "pred_dir": Path(BENCHMARK_DIR) / "datasets/zdock_preprocessed/BM5.5_het_preds/AF2_BM5.5_het_preds", # manually added
+    "gt_dir": Path(BENCHMARK_DIR) / "datasets/zdock_preprocessed/gt/benchmark5.5", # manually added
+    "processed_gt_dir": Path(BENCHMARK_DIR) / "datasets/zdock_preprocessed/gt/benchmark5.5_processed", # will be created
+}
+
+def parse_input(zdock_xlsx: str) -> tuple[list[str], dict[str, list[str]]]:
+    """ Parse the input xlsx file 'Table_BM5.5.xlsx'
+
+    ## Arguments:
+
+    - **zdock_xlsx (str)**:<br />
+        Path to the ZDOCK Benchmark Excel file
+
+    ## Returns:
+
+    - **tuple[list[str], dict[str, list[str]]]**:<br />
+        A tuple containing a list of PDB IDs and a dictionary mapping PDB IDs
+        to lists of chain IDs.
+    """
 
     df = pd.read_excel(
-        args.zdock_xlsx,
+        zdock_xlsx,
         sheet_name="Sheet1",
         engine="openpyxl",
         header=2
     )
-
     df = df[~df["Complex"].isin([
         "Rigid-body (162)",
         "Medium Difficulty (60)",
@@ -37,133 +49,142 @@ def main(args: argparse.Namespace):
         "AA",
         "AS"
     ])]
-    pdb_ids = df["Complex"].str.split(":", expand=True)[0].str.split("_", expand=True)[0].tolist()
-    print(len(pdb_ids), "PDB IDs from ZDOCK output")
+    pdb_ids = df["Complex"].str.split("_", expand=True)[0].tolist()
+    chain_ids = df["Complex"].str.split("_", expand=True)[1].tolist()
+    chain_ids = {
+        pdb_id: [
+            c for ch_id in chain_id.replace("*", "").strip().replace(":", "")
+            for c in ch_id
+        ]
+        for pdb_id, chain_id in zip(pdb_ids, chain_ids)
+    }
+    return pdb_ids, chain_ids
 
-    results = query_pdb_api_for_info(
-        pdb_ids=pdb_ids,
-        json_path=os.path.join(args.output_dir, "zdock_preprocessed.json"),
-        overwrite=args.overwrite
-    )
+def save_combined_structure(
+    structure1_path: Path,
+    structure2_path: Path,
+    out_path: Path,
+):
+    """ Given two structures, combine them and save as a new structure
 
-    pdb_uniprot_map = process_pdb_api_result(results=results)
-    all_uniprot_ids = list({
-        uniprot_id["uniprot_accession"]
-        for uniprot_ids in pdb_uniprot_map.values()
-        for uniprot_id in uniprot_ids
-    })
+    ## Arguments:
 
-    json_path = os.path.join(args.output_dir, "uniprot_seq_lengths.json")
-    if os.path.exists(json_path) and not args.overwrite:
-        with open(json_path, "r") as f:
-            uniprot_seq_lengths = json.load(f)
-    else:
-        uniprot_seq_lengths = query_uniprot_api_for_lengths(uniprot_ids=all_uniprot_ids)
-        with open(json_path, "w") as f:
-            json.dump(uniprot_seq_lengths, f, indent=4)
+    - **structure1_path (Path)**:<br />
+        Path to the first structure file (PDB format)
 
-    for pdb_id, uniprot_ids in pdb_uniprot_map.items():
-        for uniprot_id in uniprot_ids:
-            uniprot_accession = uniprot_id["uniprot_accession"]
-            length_from_uniprot = uniprot_seq_lengths.get(uniprot_accession, None)
-            uniprot_id["uniprot_seq_length"] = length_from_uniprot
+    - **structure2_path (Path)**:<br />
+        Path to the second structure file (PDB format)
 
-    filtered_pdb_ids = generate_coverage_report(
-        pdb_uniprot_map=pdb_uniprot_map,
-        coverage_cutoff=args.coverage_cutoff,
-        save_path=os.path.join(args.output_dir, "zdock_preprocessed_lengths.xlsx")
-    )
-    pred_dir = os.path.join(
-        BENCHMARK_DIR,
-        "datasets/zdock_preprocessed/BM5.5_het_preds/AF2_BM5.5_het_preds"
-    )
-    gt_dir = os.path.join(
-        BENCHMARK_DIR,
-        "datasets/zdock_preprocessed/gt/benchmark5.5"
-    )
-    processed_gt_dir = os.path.join(
-        BENCHMARK_DIR,
-        "datasets/zdock_preprocessed/gt/benchmark5.5_processed"
-    )
-    dockq_scores = {}
-    for pdb_id in filtered_pdb_ids:
-        gt_pdb_l_path = os.path.join(gt_dir, "structures", f"{pdb_id}_l_b.pdb")
-        gt_pdb_r_path = os.path.join(gt_dir, "structures", f"{pdb_id}_r_b.pdb")
-        processed_gt_pdb_path = os.path.join(processed_gt_dir, f"{pdb_id}_gt.pdb")
-        if os.path.exists(gt_pdb_l_path) and os.path.exists(gt_pdb_r_path):
-            os.makedirs(processed_gt_dir, exist_ok=True)
+    - **out_path (Path)**:<br />
+        Path to save the combined structure file (PDB format)
+    """
+
+    parser = PDBParser(QUIET=True)
+    structure_l = parser.get_structure(structure1_path.stem, structure1_path)
+    structure_r = parser.get_structure(structure2_path.stem, structure2_path)
+    io = PDBIO()
+    io.set_structure(structure_l)
+    # add structure_2 as new chain
+    for model in structure_r:
+        for chain in model:
+            structure_l[0].add(chain)
+    io.set_structure(structure_l)
+    io.save(str(out_path))
+
+def prepare_dockq_input(
+    pdb_ids: list[str],
+    pred_dir: Path,
+    gt_dir: Path,
+    processed_gt_dir: Path
+) -> dict[str, tuple[Path, Path]]:
+    """ Prepare input for DockQ calculation.
+
+    ## Arguments:
+
+    - **pdb_ids (list[str])**:<br />
+        A list of PDB IDs to process.
+
+    - **pred_dir (Path)**:<br />
+        Path to the directory containing the predicted structures.
+
+    - **gt_dir (Path)**:<br />
+        Path to the directory containing the ground truth structures.
+
+    - **processed_gt_dir (Path)**:<br />
+        Path to the directory where processed ground truth structures will be saved.
+
+    ## Returns:
+
+    - **dict[str, tuple[Path, Path]]**:<br />
+        A dictionary mapping headers (PDB IDs) to tuples containing paths to the
+        processed ground truth structure and the predicted structure.
+    """
+
+    gt_pred_paths = {}
+    for pdb_id in pdb_ids:
+        gt_pdb_l_path = gt_dir / "structures" / f"{pdb_id}_l_b.pdb"
+        gt_pdb_r_path = gt_dir / "structures" / f"{pdb_id}_r_b.pdb"
+        processed_gt_pdb_path = processed_gt_dir / f"{pdb_id}_gt.pdb"
+        if gt_pdb_l_path.exists() and gt_pdb_r_path.exists():
             # make a single PDB file with both chains
-            if not os.path.exists(processed_gt_pdb_path):
-                parser = PDBParser(QUIET=True)
-                structure_l = parser.get_structure(f"{pdb_id}_l", gt_pdb_l_path)
-                structure_r = parser.get_structure(f"{pdb_id}_r", gt_pdb_r_path)
-                io = PDBIO()
-                io.set_structure(structure_l)
-                # add structure_r as new chain
-                for model in structure_r:
-                    for chain in model:
-                        structure_l[0].add(chain)
-                io.set_structure(structure_l)
-                io.save(processed_gt_pdb_path)
+            if not processed_gt_pdb_path.exists():
+                save_combined_structure(
+                    structure1_path=gt_pdb_l_path,
+                    structure2_path=gt_pdb_r_path,
+                    out_path=processed_gt_pdb_path,
+                )
+        pred_pdb_path = pred_dir / pdb_id / "ranked_0.pdb"
+        if pred_pdb_path.exists() and processed_gt_pdb_path.exists():
+            gt_pred_paths[pdb_id] = (processed_gt_pdb_path, pred_pdb_path)
+    return gt_pred_paths
 
-        pred_pdb_path = os.path.join(pred_dir, pdb_id, "ranked_0.pdb")
-        if not os.path.exists(pred_pdb_path) or not os.path.exists(processed_gt_pdb_path):
-            dockq_scores[pdb_id] = 0
-        else:
-            dockq_score = dockq_cli(
-                native_file=processed_gt_pdb_path,
-                model_file=pred_pdb_path,
-                out_file=os.path.join(args.output_dir, "dockq", f"{pdb_id}_dockq.txt")
-            )
-            dockq_scores[pdb_id] = dockq_score
+def main(args: argparse.Namespace):
 
-    # filter by dockq cutoff
-    filtered_pdb_ids = [
-        pdb_id for pdb_id in filtered_pdb_ids
-        if dockq_scores.get(pdb_id, 0) >= args.dockq_cutoff
-    ]
-    print(len(filtered_pdb_ids), f"PDB IDs with DockQ >= {args.dockq_cutoff}")
+    zdock_xlsx = args.zdock_xlsx
+    output_dir = Path(args.output_dir)
+    dockq_cutoff = args.dockq_cutoff
+    coverage_cutoff = args.coverage_cutoff
+    overwrite = args.overwrite
 
-    filtered_df = openpyxl.load_workbook(
-        os.path.join(args.output_dir, "zdock_preprocessed_lengths.xlsx"),
-        read_only=False
+    pdb_ids, chain_ids = parse_input(zdock_xlsx=zdock_xlsx)
+    print(len(pdb_ids), "PDB IDs from ZDOCK")
+
+    benchmark_processor = BenchmarkProcessor(
+        identifiers=pdb_ids,
+        coverage_cutoff=coverage_cutoff,
+        return_type="entry",
+        output_dir=output_dir,
+        chain_ids_to_filter=chain_ids,
     )
-    worksheet = filtered_df.active
-    # add DockQ scores to the worksheet
-    worksheet.cell(row=1, column=9, value="DockQ")
-    for row in range(2, worksheet.max_row + 1):
-        pdb_id = worksheet.cell(row=row, column=1).value
-        dockq_score = dockq_scores.get(pdb_id, 0)
-        worksheet.cell(row=row, column=9, value=dockq_score)
-    # unmerge pdb_id cells in column 1
-    for cell_range in list(worksheet.merged_cells.ranges):
-        if cell_range.min_col == 1 and cell_range.max_col == 1:
-            top_value = worksheet.cell(row=cell_range.min_row, column=1).value
-            worksheet.unmerge_cells(str(cell_range))
-            for row in range(cell_range.min_row, cell_range.max_row + 1):
-                worksheet.cell(row=row, column=1, value=top_value)
 
-    # remove rows that don't have filtered pdb_ids
-    rows_to_remove = []
-    for row in range(2, worksheet.max_row + 1):
-        pdb_id = worksheet.cell(row=row, column=1).value
-        if pdb_id not in filtered_pdb_ids:
-            rows_to_remove.append(row)
-    for row in reversed(rows_to_remove):
-        worksheet.delete_rows(row, 1)
+    report_path = output_dir / f"zdock_preprocessed_lengths.xlsx"
+    filtered_pdb_ids = benchmark_processor.process(
+        output_dir=output_dir,
+        prefix="zdock",
+        overwrite=overwrite,
+    )
 
-    # merge cells in column 9 based on column 1
-    merge_cells_in_column(
-        worksheet=worksheet,
-        col_id=9,
-        reference_column=1
+    processed_gt_dir = ZDOCK["processed_gt_dir"]
+    processed_gt_dir.mkdir(parents=True, exist_ok=True)
+
+    gt_pred_paths = prepare_dockq_input(
+        pdb_ids=filtered_pdb_ids,
+        pred_dir=ZDOCK["pred_dir"],
+        gt_dir=ZDOCK["gt_dir"],
+        processed_gt_dir=processed_gt_dir,
     )
-    merge_cells_in_column(
-        worksheet=worksheet,
-        col_id=1,
-        reference_column=1
+
+    dockq_scores = compute_dockq_scores(
+        gt_pred_paths=gt_pred_paths,
+        output_dir=output_dir,
+        overwrite=overwrite,
     )
-    filtered_df.save(os.path.join(args.output_dir, "zdock_preprocessed_lengths.xlsx"))
+
+    BenchmarkProcessor.add_dockq_to_report(
+        report_path=report_path,
+        dockq_scores=dockq_scores,
+        dockq_cutoff=dockq_cutoff,
+    )
 
 if __name__ == "__main__":
 
@@ -171,13 +192,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--zdock_xlsx",
         type=str,
-        default="../input/Table_BM5.5.xlsx",
+        default=f"{BENCHMARK_DIR}/input/zdock/Table_BM5.5.xlsx",
         help="Path to the ZDOCK output Excel file",
     )
     parser.add_argument(
         "--output_dir",
         type=str,
-        default="../datasets/zdock_preprocessed",
+        default=f"{BENCHMARK_DIR}/datasets/zdock_preprocessed",
         help="Directory to save the preprocessed output files",
     )
     parser.add_argument(
