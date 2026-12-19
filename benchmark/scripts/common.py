@@ -697,10 +697,7 @@ class BenchmarkProcessor:
 
         return self.pdb_info_map
 
-    def get_unique_uniprot_ids(
-        self,
-        return_type: str = "list"
-    ) -> list[str] | dict[str, set[str]]:
+    def get_unique_uniprot_ids(self) -> list[str] | dict[str, set[str]]:
         """ Get unique UniProt IDs from the PDB data API results
 
         ## Arguments:
@@ -715,12 +712,11 @@ class BenchmarkProcessor:
             of unique UniProt IDs.
         """
 
-        if return_type == "list":
-            all_uniprot_ids = list({
-                uniprot_id[ReportFields.UNIPROT_ACCESSION]
-                for chain_info in self.pdb_info_map.values()
-                for uniprot_id in chain_info
-            })
+        all_uniprot_ids = list({
+            uniprot_id[ReportFields.UNIPROT_ACCESSION]
+            for chain_info in self.pdb_info_map.values()
+            for uniprot_id in chain_info
+        })
 
         return all_uniprot_ids
 
@@ -750,7 +746,7 @@ class BenchmarkProcessor:
                 self.uniprot_seq_lengths = json.load(f)
         else:
             self.uniprot_seq_lengths = query_uniprot_api_for_lengths(
-                uniprot_ids=self.get_unique_uniprot_ids(return_type="list"),
+                uniprot_ids=self.get_unique_uniprot_ids(),
             )
             with open(json_path, "w") as f:
                 json.dump(self.uniprot_seq_lengths, f, indent=4)
