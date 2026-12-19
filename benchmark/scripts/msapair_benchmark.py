@@ -41,6 +41,19 @@ PRED_TYPES = {
 }
 
 def parse_input(ids_file: Path) -> list[str]:
+    """ Parse the input txt or csv files from MSAPair supplementary files.
+
+    ## Arguments:
+
+    - **ids_file (Path)**:<br />
+        Path to the input txt or csv file containing assembly IDs.
+
+    ## Returns:
+
+    - **list[str]**:<br />
+        List of assembly IDs.
+    """
+
     if ids_file.suffix == ".csv":
         df = pd.read_csv(ids_file, header=0)
         assembly_ids = df["target"].tolist()
@@ -55,6 +68,25 @@ def prepare_dockq_input(
     gt_dir: Path,
     pred_dir: Path,
 ) -> list[tuple[str, str]]:
+    """ Preepare input for DockQ calculation.
+
+    ## Arguments:
+
+    - **assembly_ids (list[str])**:<br />
+        List of assembly IDs to prepare input for DockQ calculation.
+
+    - **gt_dir (Path)**:<br />
+        Path to the directory containing the ground truth PDB files.
+
+    - **pred_dir (Path)**:<br />
+        Path to the directory containing the predicted PDB files.
+
+    ## Returns:
+
+    - **list[tuple[str, str]]**:<br />
+        List of tuples containing the paths to the ground truth and predicted
+        PDB files for each assembly ID.
+    """
 
     gt_pred_paths = {}
     for assembly_id in assembly_ids:
@@ -67,8 +99,11 @@ def prepare_dockq_input(
 
     return gt_pred_paths
 
-def main(args: argparse.Namespace, pred_type: str = "HD439", only_dimers: bool = False):
-
+def main(
+    args: argparse.Namespace,
+    pred_type: str = "HD439",
+    only_heterodimers: bool = False
+):
 
     dockq_cutoff=args.dockq_cutoff
     overwrite=args.overwrite
@@ -93,7 +128,7 @@ def main(args: argparse.Namespace, pred_type: str = "HD439", only_dimers: bool =
         output_dir=output_dir,
         prefix=f"msapair_{pred_type}",
         filter_by_size=5120,
-        only_heterodimers=only_dimers,
+        only_heterodimers=only_heterodimers,
         overwrite=overwrite,
     )
 
@@ -149,8 +184,8 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    main(args=args, pred_type="HD439", only_dimers=True)
-    main(args=args, pred_type="trimer", only_dimers=False)
-    main(args=args, pred_type="tetramer", only_dimers=False)
-    main(args=args, pred_type="pentamer", only_dimers=False)
-    main(args=args, pred_type="hexamer", only_dimers=False)
+    main(args=args, pred_type="HD439", only_heterodimers=True)
+    main(args=args, pred_type="trimer", only_heterodimers=False)
+    main(args=args, pred_type="tetramer", only_heterodimers=False)
+    main(args=args, pred_type="pentamer", only_heterodimers=False)
+    main(args=args, pred_type="hexamer", only_heterodimers=False)

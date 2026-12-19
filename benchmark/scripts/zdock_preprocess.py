@@ -147,7 +147,6 @@ def main(args: argparse.Namespace):
     overwrite = args.overwrite
 
     pdb_ids, chain_ids = parse_input(zdock_xlsx=zdock_xlsx)
-    print(len(pdb_ids), "PDB IDs from ZDOCK")
 
     benchmark_processor = BenchmarkProcessor(
         identifiers=pdb_ids,
@@ -177,6 +176,7 @@ def main(args: argparse.Namespace):
     dockq_scores = compute_dockq_scores(
         gt_pred_paths=gt_pred_paths,
         output_dir=output_dir,
+        conda_env="dock_q",
         overwrite=overwrite,
     )
 

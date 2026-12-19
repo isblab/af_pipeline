@@ -159,8 +159,9 @@ def main(args: argparse.Namespace):
     filtered_pdb_ids = benchmark_processor.process(
         output_dir=output_dir,
         prefix="c2q",
-        overwrite=overwrite,
+        filter_by_size=5120,
         only_heterodimers=True,
+        overwrite=overwrite,
     )
 
     # pae_json_dir = C2Q["pae_json_dir"]

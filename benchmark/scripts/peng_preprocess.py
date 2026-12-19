@@ -33,7 +33,29 @@ def parse_input(
     table: dict,
     peng_supmat_dir: Path,
     dockq_cutoff: float | None = None
-):
+) -> list[str]:
+    """ Parse the input supplementary material files from Peng et al. 2025
+
+    ## Arguments:
+
+    - **table (dict)**:<br />
+        Dictionary containing information about the table to parse, including
+        the name of the file, the last row to read, the header rows, and the
+        columns to extract.
+
+    - **peng_supmat_dir (Path)**:<br />
+        Path to the directory containing the supplementary material files from
+        Peng et al. 2025
+
+    - **dockq_cutoff (float | None, optional):**:<br />
+        DockQ cutoff for filtering rows. If None, no filtering is applied.
+        Defaults to None.
+
+    ## Returns:
+
+    - **list[str]**:<br />
+        List of PDB IDs.
+    """
 
     table_name = table["name"]
     last_row = table["last_row"]
@@ -43,14 +65,16 @@ def parse_input(
         header=header_rows,
         nrows=last_row-len(header_rows),
     )
-    print(f"Loaded {len(df)} rows from {table_name}")
     if dockq_cutoff is not None:
         df = df[df[table["columns"]["dockq"]] >= dockq_cutoff]
-        print(f"Filtered {len(df)} rows based on DockQ cutoff of {dockq_cutoff}")
     pdb_ids = df[table["columns"]["pdb_id"]].tolist()
     return pdb_ids
 
-def main(args: argparse.Namespace, table: str = TABLES["S4"]):
+def main(
+    args: argparse.Namespace,
+    table: str = TABLES["S4"],
+    only_heterodimers: bool = True
+):
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -73,7 +97,7 @@ def main(args: argparse.Namespace, table: str = TABLES["S4"]):
         output_dir=output_dir,
         prefix=f"peng_{table_id}",
         filter_by_size=5120,
-        only_heterodimers=False,
+        only_heterodimers=only_heterodimers,
         overwrite=args.overwrite,
         filter_on_d_identifiers=lambda x: [id for id in x if id.endswith("-1")],
     )
@@ -112,5 +136,5 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    main(args, table=TABLES["S4"])
-    main(args, table=TABLES["S5"])
+    main(args, table=TABLES["S4"], only_heterodimers=True)
+    main(args, table=TABLES["S5"], only_heterodimers=True)

@@ -1,9 +1,11 @@
 import os
 import re
 import json
+import warnings
 import openpyxl
 import subprocess
 import pandas as pd
+from enum import StrEnum
 from pathlib import Path
 from openpyxl import Workbook
 from collections import defaultdict
@@ -31,7 +33,6 @@ RETURN_DATA_LISTS = {
     "assembly": [
         "rcsb_id",
         "entry.rcsb_entry_container_identifiers.entry_id",
-        "rcsb_assembly_info.polymer_entity_instance_count_protein",
         "polymer_entity_instances.rcsb_polymer_entity_instance_container_identifiers.asym_id",
         "polymer_entity_instances.rcsb_polymer_entity_instance_container_identifiers.auth_asym_id",
         "polymer_entity_instances.polymer_entity.rcsb_entity_source_organism.ncbi_scientific_name",
@@ -48,9 +49,40 @@ VALID_PARSERS = [
     "parse_assembly_info"
 ]
 
+class IdentifierType(StrEnum):
+    ENTRY = "entry"
+    ASSEMBLY = "assembly"
+    ENTITY = "entity"
+
+class ReportFields(StrEnum):
+    PDB_ID = "pdb_id"
+    UNIPROT_ACCESSION = "uniprot_accession"
+    SOURCE_ORGANISM = "source_organism"
+    TAXONOMY_ID = "taxonomy_id"
+    CHAIN_ID = "chain_id"
+    PDB_SEQ_LENGTH = "pdb_seq_length"
+    UNIPROT_SEQ_LENGTH = "uniprot_seq_length"
+    COVERAGE = "coverage"
+    PDB_COMPLEX_SIZE = "pdb_complex_size"
+    UNIPROT_COMPLEX_SIZE = "uniprot_complex_size"
+
+def get_conda_env_path(env_name: str) -> str | None:
+    # Works if Python is currently running inside any conda environment
+    conda_prefix = os.environ.get("CONDA_PREFIX")
+    if not conda_prefix:
+        return None
+
+    pref_path = Path(conda_prefix)
+    # Find the root conda installation directory
+    base_dir = pref_path.parents[1] if pref_path.parent.name == "envs" else pref_path
+
+    target = base_dir if env_name == "base" else base_dir / "envs" / env_name
+    return str(target) if target.exists() else None
+
 def compute_dockq_scores(
     gt_pred_paths: dict[str, tuple[Path, Path]],
     output_dir: Path,
+    conda_env: str = "dock_q",
     overwrite: bool=False,
 ) -> dict[str, float]:
     """ Compute DockQ score given native and prediction paths
@@ -64,6 +96,9 @@ def compute_dockq_scores(
     - **output_dir (Path)**:<br />
         Path to the directory where DockQ output files will be saved.
 
+    - **conda_env (str, optional):**:<br />
+        Name of the conda environment where DockQ is installed. Defaults to "dock_q".
+
     - **overwrite (bool, optional):**:<br />
         Whether to overwrite existing DockQ output files. Defaults to False.
 
@@ -74,12 +109,22 @@ def compute_dockq_scores(
     """
 
     dockq_scores = {}
+    env = os.environ.copy()
+    dockq_env = get_conda_env_path(conda_env)
+    if dockq_env is None:
+        raise ValueError(
+            f"Conda environment '{conda_env}' not found. "
+            "Please ensure DockQ is installed in the specified environment."
+        )
+    env["PATH"] = (Path(dockq_env) / "bin").as_posix() + ":" + env["PATH"]
+    env["CONDA_PREFIX"] = dockq_env
     for pdb_id, (native_path, pred_path) in gt_pred_paths.items():
         if native_path.exists() and pred_path.exists():
             dockq_score = dockq_cli(
                 native_file=native_path,
                 model_file=pred_path,
                 out_file=output_dir / "dockq" / f"{pdb_id}_dockq.txt",
+                env=env,
                 overwrite=overwrite,
             )
             dockq_scores[pdb_id] = dockq_score
@@ -91,9 +136,11 @@ def dockq_cli(
     native_file:str,
     model_file: str,
     out_file: str,
-    overwrite: bool = False
+    env: dict[str, str],
+    overwrite: bool = False,
 ) -> float:
     """
+    Borrowed from https://github.com/isblab/af_im/blob/4cf37894e725c37928abe0dc84faf6cb34d7650e/utils/tools.py#L218
     Use the DockQ CLI for computing the DockQ between the native and model structures.
     This computes the optimal alignment by itself and does not require remapping the chains
         in the input structures.
@@ -106,9 +153,7 @@ def dockq_cli(
     model_file: path to the model structure file.
     out_file: path to the file for redirecting the DockQ output.
     """
-    env = os.environ.copy()
-    env["PATH"] = "/home/omg/.conda/envs/dock_q/bin:" + env["PATH"]
-    env["CONDA_PREFIX"] = "/home/omg/.conda/envs/dock_q"
+
     os.makedirs(os.path.dirname(out_file), exist_ok=True)
     cmd = [
         "DockQ",
@@ -130,11 +175,14 @@ def dockq_cli(
             cmd,
             stdout=open(out_file, "w"),
             stderr=subprocess.PIPE,
-            env=env
+            env=env,
         )
 
         if results.returncode != 0:
-            print(f"DockQ failed for {model_file} vs {native_file}. Error: {results.stderr.decode('utf-8')}")
+            warnings.warn(
+                f"DockQ failed for {model_file} vs {native_file}."
+                f" Error: {results.stderr.decode('utf-8')}"
+            )
             dockq = 0.0
         else:
             with open(out_file, "r") as f:
@@ -148,6 +196,7 @@ def dockq_cli(
     return dockq
 
 class InfoParser:
+    """ Class to parse the results from PDB data API """
 
     def __init__(
         self,
@@ -158,63 +207,101 @@ class InfoParser:
         self.identifier = identifier
 
     def parse_assembly_info(self) -> dict[str, list[dict]]:
+        """ Parse the assembly information from the PDB data API.
+
+        ## Returns:
+
+        - **dict[str, list[dict]]**:<br />
+            A dictionary mapping headers (PDB IDs) to a list of dictionaries
+            containing assembly information for each PDB ID.
+        """
+
         hit_map = defaultdict(list)
         complex_size = 0
         entity_instances = self.hit.get("polymer_entity_instances", [])
-        if self.identifier.startswith("2AYO"):
-            print(len(entity_instances), f"entity instances for assembly {self.identifier}")
 
-        num_instances = self.hit.get("rcsb_assembly_info", {}).get("polymer_entity_instance_count_protein", 0)
         for instance in entity_instances:
-            taxonomy_count = instance.get("polymer_entity", {}).get("rcsb_polymer_entity", {}).get("rcsb_source_taxonomy_count", 0)
-            if taxonomy_count > 1:
-                continue  # Skip if the entity is chimeric
 
-            uniprot_ids = instance.get("polymer_entity", {}).get("rcsb_polymer_entity_container_identifiers", {}).get("reference_sequence_identifiers", [])
+            entity_info = instance.get("polymer_entity", {})
+
+            uniprot_ids = entity_info.get(
+                "rcsb_polymer_entity_container_identifiers", {}
+            ).get("reference_sequence_identifiers", [])
             if uniprot_ids is None:
-                continue
+                warnings.warn(f"No UniProt IDs found for {self.identifier}. Skipping.")
+                continue # Skip if no UniProt IDs are found
+
+            taxonomy_count = entity_info.get("rcsb_polymer_entity", {}).get(
+                "rcsb_source_taxonomy_count", 0
+            )
+            if taxonomy_count > 1:
+                warnings.warn(f"Chimeric entity found for {self.identifier}. Skipping.")
+                continue  # Skip if the entity is chimeric
 
             source_organisms = []
             tax_ids = []
-            sources = instance.get("polymer_entity", {}).get("rcsb_entity_source_organism", [])
+            sources = entity_info.get("rcsb_entity_source_organism", [])
             if sources:
                 for source in sources:
                     source_organism = source.get("ncbi_scientific_name", None)
                     tax_id = source.get("ncbi_taxonomy_id", None)
-                    source_organisms.append(source_organism if source_organism is not None else "")
+                    source_organisms.append(
+                        source_organism if source_organism is not None else ""
+                    )
                     tax_ids.append(str(tax_id) if tax_id is not None else "")
 
-            chain_id = instance.get("rcsb_polymer_entity_instance_container_identifiers", {}).get("auth_asym_id", None)
-            instance_seq_length = instance.get("rcsb_polymer_instance_info", {}).get("modeled_residue_count", 0)
+            chain_id = instance.get(
+                "rcsb_polymer_entity_instance_container_identifiers", {}
+            ).get("auth_asym_id", None)
+
+            instance_seq_length = instance.get(
+                "rcsb_polymer_instance_info", {}
+            ).get("modeled_residue_count", 0)
+
             complex_size += instance_seq_length if instance_seq_length is not None else 0
 
             for uniprot_id in uniprot_ids:
                 if uniprot_id.get("database_name") == "UniProt":
                     uniprot_accession = uniprot_id.get("database_accession")
                     hit_map[self.identifier].append({
-                        "uniprot_accession": uniprot_accession,
-                        "source_organism": source_organisms,
-                        "taxonomy_id": tax_ids,
-                        "pdb_seq_length": instance_seq_length,
-                        "pdb_complex_size": complex_size,
-                        "chain_id": chain_id,
-                        "num_instances": num_instances,
+                        ReportFields.UNIPROT_ACCESSION: uniprot_accession,
+                        ReportFields.SOURCE_ORGANISM: source_organisms,
+                        ReportFields.TAXONOMY_ID: tax_ids,
+                        ReportFields.PDB_SEQ_LENGTH: instance_seq_length,
+                        ReportFields.PDB_COMPLEX_SIZE: complex_size,
+                        ReportFields.CHAIN_ID: chain_id,
                     })
 
         return hit_map
 
     def parse_entry_info(self) -> dict[str, list[dict]]:
+        """ Parse the entry information from the PDB data API
+
+        ## Returns:
+
+        - **dict[str, list[dict]]**:<br />
+            A dictionary mapping headers (PDB IDs) to a list of dictionaries
+            containing entry information for each PDB ID.
+        """
+
         hit_map = defaultdict(list)
         entities = self.hit.get("polymer_entities", [])
         complex_size = 0
-        for entity in entities:
-            seq_length = entity.get("entity_poly", {}).get("rcsb_sample_sequence_length", None)
-            uniprot_ids = entity.get("rcsb_polymer_entity_container_identifiers", {}).get("reference_sequence_identifiers", [])
-            if uniprot_ids is None:
-                continue
 
-            taxonomy_count = entity.get("rcsb_polymer_entity", {}).get("rcsb_source_taxonomy_count", 0)
+        for entity in entities:
+
+            uniprot_ids = entity.get(
+                "rcsb_polymer_entity_container_identifiers", {}
+            ).get("reference_sequence_identifiers", [])
+            if uniprot_ids is None:
+                warnings.warn(f"No UniProt IDs found for {self.identifier}. Skipping.")
+                continue # Skip if no UniProt IDs are found
+
+            taxonomy_count = entity.get("rcsb_polymer_entity", {}).get(
+                "rcsb_source_taxonomy_count", 0
+            )
             if taxonomy_count > 1:
+                warnings.warn(f"Chimeric entity found for {self.identifier}. Skipping.")
                 continue  # Skip if the entity is chimeric
 
             source_organisms = []
@@ -224,15 +311,23 @@ class InfoParser:
                 for source in entity.get("rcsb_entity_source_organism", []):
                     source_organism = source.get("ncbi_scientific_name", None)
                     tax_id = source.get("ncbi_taxonomy_id", None)
-                    source_organisms.append(source_organism if source_organism is not None else "")
+                    source_organisms.append(
+                        source_organism if source_organism is not None else ""
+                    )
                     tax_ids.append(str(tax_id) if tax_id is not None else "")
+
+            seq_length = entity.get("entity_poly", {}).get(
+                "rcsb_sample_sequence_length", None
+            )
 
             chain_ids = []
             entity_instances = entity.get("polymer_entity_instances", [])
             complex_size += len(entity_instances)*seq_length if seq_length is not None else 0
             if entity_instances:
                 for instance in entity_instances:
-                    auth_asym_id = instance.get("rcsb_polymer_entity_instance_container_identifiers", {}).get("auth_asym_id", None)
+                    auth_asym_id = instance.get(
+                        "rcsb_polymer_entity_instance_container_identifiers", {}
+                    ).get("auth_asym_id", None)
                     if auth_asym_id is not None:
                         chain_ids.append(auth_asym_id)
 
@@ -240,17 +335,18 @@ class InfoParser:
                 if uniprot_id.get("database_name") == "UniProt":
                     uniprot_accession = uniprot_id.get("database_accession")
                     hit_map[self.identifier].append({
-                        "uniprot_accession": uniprot_accession,
-                        "source_organism": source_organisms,
-                        "taxonomy_id": tax_ids,
-                        "pdb_seq_length": seq_length,
-                        "pdb_complex_size": complex_size,
-                        "chain_id": chain_ids
+                        ReportFields.UNIPROT_ACCESSION: uniprot_accession,
+                        ReportFields.SOURCE_ORGANISM: source_organisms,
+                        ReportFields.TAXONOMY_ID: tax_ids,
+                        ReportFields.PDB_SEQ_LENGTH: seq_length,
+                        ReportFields.PDB_COMPLEX_SIZE: complex_size,
+                        ReportFields.CHAIN_ID: chain_ids
                     })
 
         return hit_map
 
 class WSProcessor:
+    """ Class to process an openpyxl worksheet """
 
     def __init__(
         self,
@@ -263,21 +359,22 @@ class WSProcessor:
         self,
         col_id: int
     ):
-        """ Unmerge cells in a column and fill the unmerged cells with the value of the merged cell
+        """ Unmerge cells in a column and fill the unmerged cells with the value
+        of the merged cell
 
         ## Arguments:
-
-        - **worksheet (openpyxl.worksheet.worksheet.Worksheet)**:<br />
-            The worksheet in which to unmerge cells
 
         - **col_id (int)**:<br />
             Column index (1-based) of the column to unmerge
         """
-        for merged_cell_range in list(self.worksheet.merged_cells.ranges):
-            if merged_cell_range.min_col == col_id:
-                merged_value = self.worksheet.cell(merged_cell_range.min_row, column=col_id).value
-                self.worksheet.unmerge_cells(str(merged_cell_range))
-                for row in range(merged_cell_range.min_row, merged_cell_range.max_row + 1):
+
+        for merged_range in list(self.worksheet.merged_cells.ranges):
+            if merged_range.min_col == col_id:
+                merged_value = self.worksheet.cell(
+                    merged_range.min_row, column=col_id
+                ).value
+                self.worksheet.unmerge_cells(str(merged_range))
+                for row in range(merged_range.min_row, merged_range.max_row + 1):
                     self.worksheet.cell(row, column=col_id).value = merged_value
 
     def merge_cells_in_column(
@@ -292,18 +389,13 @@ class WSProcessor:
 
         ## Arguments:
 
-        - **rows (list)**:<br />
-            List of rows in the worksheet
-
-        - **worksheet (openpyxl.worksheet.worksheet.Worksheet)**:<br />
-            The worksheet in which to merge cells
-
         - **col_id (int)**:<br />
             Column index (1-based) of the column to merge
 
         - **reference_column (int)**:<br />
-            _description_
+            Column index (1-based) of the column to use as a reference for merging.
         """
+
         first_row = 2
         total_rows = self.worksheet.max_row
         while first_row <= total_rows + 1:
@@ -327,6 +419,10 @@ class WSProcessor:
             first_row = last_row + 1
 
 class ReportProcessor(WSProcessor):
+    """ Class to process the report worksheet generated by the benchmark scripts
+    Currently includes methods:
+        - to add DockQ scores and filter rows based on DockQ cutoff
+    """
 
     def __init__(
         self,
@@ -341,6 +437,17 @@ class ReportProcessor(WSProcessor):
         super().__init__(worksheet=self.worksheet)
 
     def run(self, dockq_scores: dict[str, float], dockq_cutoff: float):
+        """ Run the post-processing methods
+
+        ## Arguments:
+
+        - **dockq_scores (dict[str, float])**:<br />
+            A dictionary mapping identifiers to their corresponding DockQ scores.
+
+        - **dockq_cutoff (float)**:<br />
+            The DockQ score cutoff for filtering rows.
+        """
+
         self.add_dockq_scores(dockq_scores=dockq_scores)
         self.unmerge_cells_in_column(col_id=1)
         self.filter_by_dockq(
@@ -363,7 +470,7 @@ class ReportProcessor(WSProcessor):
         ## Arguments:
 
         - **dockq_scores (dict[str, float])**:<br />
-            A dictionary mapping headers (PDB IDs) to their corresponding DockQ scores.
+            A dictionary mapping identifiers to their corresponding DockQ scores.
         """
 
         n_cols = self.worksheet.max_column
@@ -387,14 +494,13 @@ class ReportProcessor(WSProcessor):
             The DockQ score cutoff for filtering rows.
 
         - **dockq_scores (dict[str, float])**:<br />
-            A dictionary mapping headers (PDB IDs) to their corresponding DockQ scores.
+            A dictionary mapping identifiers to their corresponding DockQ scores.
         """
 
         filtered_pdb_ids = [
             pdb_id for pdb_id in dockq_scores.keys()
             if dockq_scores.get(pdb_id, 0) >= dockq_cutoff
         ]
-        print(len(filtered_pdb_ids), f"PDB IDs with DockQ >= {dockq_cutoff}")
         # remove rows that don't have filtered pdb_ids
         rows_to_remove = []
         for row in range(2, self.worksheet.max_row + 1):
@@ -405,6 +511,7 @@ class ReportProcessor(WSProcessor):
             self.worksheet.delete_rows(row, 1)
 
 class BenchmarkProcessor:
+    """ Class to process the benchmark data """
 
     def __init__(
         self,
@@ -426,15 +533,23 @@ class BenchmarkProcessor:
         if "chain_ids_to_filter" in kwargs:
             self.chain_ids_to_filter = kwargs["chain_ids_to_filter"]
 
-    def identify_id_type(self):
+    def identify_id_type(self) -> IdentifierType:
+        """ Determine the type of the input identifiers
+
+        ## Returns:
+
+        - **IdentifierType**:<br />
+            The type of the input identifiers.
+        """
+
         entry_regx = re.compile(r"^[1-9][A-Za-z0-9]{3}$")
         assembly_regx = re.compile(r"^[1-9][A-Za-z0-9]{3}-[1-9][0-9]*$")
         entity_regx = re.compile(r"^[1-9][A-Za-z0-9]{3}_[1-9][0-9]*$")
 
         id_types = {
-            "entry": lambda x: all(map(entry_regx.match, x)),
-            "assembly": lambda x: all(map(assembly_regx.match, x)),
-            "entity": lambda x: all(map(entity_regx.match, x)),
+            IdentifierType.ENTRY: lambda x: all(map(entry_regx.match, x)),
+            IdentifierType.ASSEMBLY: lambda x: all(map(assembly_regx.match, x)),
+            IdentifierType.ENTITY: lambda x: all(map(entity_regx.match, x)),
         }
 
         for id_type, match_func in id_types.items():
@@ -450,7 +565,22 @@ class BenchmarkProcessor:
         self,
         prefix: str = None,
         overwrite: bool = False,
-    ):
+    ) -> list[dict]:
+        """ Query PDB search API for identifiers
+
+        ## Arguments:
+
+        - **prefix (str, optional):**:<br />
+            A prefix to add to the output JSON filename. Defaults to None.
+
+        - **overwrite (bool, optional):**:<br />
+            Whether to overwrite existing JSON output files. Defaults to False.
+
+        ## Returns:
+
+        - **list[dict]**:<br />
+            A list of dictionaries containing the search results from the PDB API.
+        """
 
         fname = f"{self.return_type}_ids.json"
         if prefix:
@@ -476,7 +606,27 @@ class BenchmarkProcessor:
         input_ids: list[str],
         prefix: str = None,
         overwrite: bool = False,
-    ):
+    ) -> list[dict]:
+        """ Query PDB data API for information
+        See RETURN_DATA_LISTS for attributes
+
+        ## Arguments:
+
+        - **input_ids (list[str])**:<br />
+            A list of identifiers to query the PDB data API.
+
+        - **prefix (str, optional):**:<br />
+            A prefix to add to the output JSON filename. Defaults to None.
+
+        - **overwrite (bool, optional):**:<br />
+            Whether to overwrite existing JSON output files. Defaults to False.
+
+        ## Returns:
+
+        - **list[dict]**:<br />
+            A list of dictionaries containing the data results from the PDB API.
+        """
+
         fname = f"{self.return_type}_data.json"
         if prefix:
             fname = f"{prefix}_{fname}"
@@ -499,11 +649,24 @@ class BenchmarkProcessor:
     def process_pdb_data_api_results(
         self,
         results: dict,
-    ):
+    ) -> dict[str, list[dict]]:
+        """ Process results from PDB data API
+
+        ## Arguments:
+
+        - **results (dict)**:<br />
+            A dictionary containing the results from the PDB data API.
+
+        ## Returns:
+
+        - **dict[str, list[dict]]**:<br />
+            A dictionary mapping headers (PDB IDs) to a list of dictionaries
+            containing information for each chain in the PDB entry.
+        """
 
         hit_getters = {
-            "entry": lambda results: results.get("data", {}).get("entries", []),
-            "assembly": lambda results: results.get("data", {}).get("assemblies", []),
+            IdentifierType.ENTRY: lambda r: r.get("data", {}).get("entries", []),
+            IdentifierType.ASSEMBLY: lambda r: r.get("data", {}).get("assemblies", []),
         }
 
         hits = hit_getters[self.return_type](results)
@@ -517,17 +680,34 @@ class BenchmarkProcessor:
 
         return self.pdb_info_map
 
-    def get_unique_uniprot_ids(self, return_type: str = "list"):
+    def get_unique_uniprot_ids(
+        self,
+        return_type: str = "list"
+    ) -> list[str] | dict[str, set[str]]:
+        """ Get unique UniProt IDs from the PDB data API results
+
+        ## Arguments:
+
+        - **return_type (str, optional):**:<br />
+            The type of data structure to return. Can be "list" or "dict".
+
+        ## Returns:
+
+        - **Union[list[str], dict[str, set[str]]]**:<br />
+            A list of unique UniProt IDs or a dictionary mapping PDB IDs to sets
+            of unique UniProt IDs.
+        """
+
         if return_type == "list":
             all_uniprot_ids = list({
-                uniprot_id["uniprot_accession"]
+                uniprot_id[ReportFields.UNIPROT_ACCESSION]
                 for chain_info in self.pdb_info_map.values()
                 for uniprot_id in chain_info
             })
         elif return_type == "dict":
             all_uniprot_ids = {
                 identifier: {
-                    uniprot_id["uniprot_accession"]
+                    uniprot_id[ReportFields.UNIPROT_ACCESSION]
                     for uniprot_id in chain_info
                 }
                 for identifier, chain_info in self.pdb_info_map.items()
@@ -536,9 +716,25 @@ class BenchmarkProcessor:
 
     def fetch_uniprot_sequence_lengths(
         self,
-        json_path,
-        overwrite=False
-    ):
+        json_path: Path,
+        overwrite: bool = False
+    ) -> dict[str, int]:
+        """ Get sequence lengths from UniProt for a given set of UniProt IDs
+
+        ## Arguments:
+
+        - **json_path (Path)**:<br />
+            Path to the JSON file where the UniProt sequence lengths will be saved.
+
+        - **overwrite (bool, optional):**:<br />
+            Whether to overwrite existing JSON output files. Defaults to False.
+
+        ## Returns:
+
+        - **dict[str, int]**:<br />
+            A dictionary mapping UniProt accessions to their sequence lengths.
+        """
+
         if os.path.exists(json_path) and not overwrite:
             with open(json_path, "r") as f:
                 self.uniprot_seq_lengths = json.load(f)
@@ -570,34 +766,49 @@ class BenchmarkProcessor:
         - **dict[str, list[dict]]**:<br />
             pdb_uniprot_map with UniProt sequence lengths added to each chain.
         """
+
         bad_pdbs = []
         for pdb_id, chain_info in self.pdb_info_map.items():
             if add_complex_size:
                 lengths_from_uniprot = {
-                    unp_info["uniprot_accession"]: self.uniprot_seq_lengths.get(
-                        unp_info["uniprot_accession"], 0
+                    unp_info[ReportFields.UNIPROT_ACCESSION]: self.uniprot_seq_lengths.get(
+                        unp_info[ReportFields.UNIPROT_ACCESSION], 0
                     )
                     for unp_info in chain_info
                 }
                 complex_size = sum(
                     (
-                        lengths_from_uniprot[unp_info["uniprot_accession"]] *
-                        len(unp_info.get("chain_id", []))
+                        lengths_from_uniprot[unp_info[ReportFields.UNIPROT_ACCESSION]] *
+                        len(unp_info.get(ReportFields.CHAIN_ID, []))
                     )
                     for unp_info in chain_info
                 )
             for unp_info in chain_info:
-                uniprot_accession = unp_info["uniprot_accession"]
+                uniprot_accession = unp_info[ReportFields.UNIPROT_ACCESSION]
                 length_from_uniprot = self.uniprot_seq_lengths.get(uniprot_accession, None)
                 if length_from_uniprot is None: # accessions removed from uniprot
                     bad_pdbs.append(pdb_id)
-                unp_info["uniprot_seq_length"] = length_from_uniprot
+                unp_info[ReportFields.UNIPROT_SEQ_LENGTH] = length_from_uniprot
                 if add_complex_size:
-                    unp_info["uniprot_complex_size"] = complex_size
+                    unp_info[ReportFields.UNIPROT_COMPLEX_SIZE] = complex_size
 
         return bad_pdbs
 
-    def filter_bad_ids(self, bad_identifiers: list[str]):
+    def filter_bad_ids(self, bad_identifiers: list[str]) -> dict[str, list[dict]]:
+        """ Filter bad identifiers from the PDB info map
+
+        ## Arguments:
+
+        - **bad_identifiers (list[str])**:<br />
+            A list of identifiers to be filtered out from the PDB info map.
+
+        ## Returns:
+
+        - **dict[str, list[dict]]**:<br />
+            A filtered dictionary mapping PDB IDs to lists of dictionaries containing
+            information for each chain in the PDB entry, excluding the bad identifiers.
+        """
+
         self.pdb_info_map = {
             pdb_id: chain_info
             for pdb_id, chain_info in self.pdb_info_map.items()
@@ -607,10 +818,27 @@ class BenchmarkProcessor:
 
     def generate_coverage_report(
         self,
-        save_path,
-        only_heterodimers=True,
-        filter_by_size=None
+        save_path: str | Path,
+        only_heterodimers: bool=True,
+        filter_by_size: int | None=None,
     ):
+        """ Create a benchmark report
+
+        ## Arguments:
+
+        - **save_path (str | Path)**:<br />
+            Path to save the benchmark report.
+
+        - **only_heterodimers (bool, optional):**:<br />
+            Whether to include only heterodimer complexes in the report.
+            Defaults to True.
+
+        - **filter_by_size (int | None, optional):**:<br />
+            Filter complexes by size. If provided, only complexes with a size
+            less than or equal to this value will be included in the report.
+            Defaults to None (no size filtering).
+        """
+
         df_rows = []
         unique_uniprots = self.get_unique_uniprot_ids(return_type="dict")
         for pdb_id, chain_info in self.pdb_info_map.items():
@@ -625,49 +853,44 @@ class BenchmarkProcessor:
             for unp_info in chain_info:
                 if (
                     filter_by_size is not None and
-                    unp_info.get("uniprot_complex_size", 0) > filter_by_size
+                    unp_info.get(ReportFields.UNIPROT_COMPLEX_SIZE, 0) > filter_by_size
                 ):
                     continue  # Skip if complex size exceeds the filter limit
                 dict_to_add = {
-                    "pdb_id": pdb_id,
-                    "uniprot_accession": unp_info["uniprot_accession"],
-                    "source_organism": "|".join(unp_info["source_organism"]),
-                    "taxonomy_id": "|".join(unp_info["taxonomy_id"]),
-                    "pdb_seq_length": unp_info["pdb_seq_length"],
-                    "pdb_complex_size": unp_info["pdb_complex_size"],
-                    "uniprot_seq_length": unp_info["uniprot_seq_length"],
-                    "chain_id": "|".join(unp_info["chain_id"]),
-                    "coverage": (
+                    ReportFields.PDB_ID: pdb_id,
+                    ReportFields.UNIPROT_ACCESSION: unp_info[ReportFields.UNIPROT_ACCESSION],
+                    ReportFields.SOURCE_ORGANISM: "|".join(unp_info[ReportFields.SOURCE_ORGANISM]),
+                    ReportFields.TAXONOMY_ID: "|".join(unp_info[ReportFields.TAXONOMY_ID]),
+                    ReportFields.PDB_SEQ_LENGTH: unp_info[ReportFields.PDB_SEQ_LENGTH],
+                    ReportFields.PDB_COMPLEX_SIZE: unp_info[ReportFields.PDB_COMPLEX_SIZE],
+                    ReportFields.UNIPROT_SEQ_LENGTH: unp_info[ReportFields.UNIPROT_SEQ_LENGTH],
+                    ReportFields.CHAIN_ID: "|".join(unp_info[ReportFields.CHAIN_ID]),
+                    ReportFields.COVERAGE: (
                         (
-                            unp_info["pdb_seq_length"] /
-                            unp_info["uniprot_seq_length"]
-                        ) * 100 if unp_info["uniprot_seq_length"] else None
+                            unp_info[ReportFields.PDB_SEQ_LENGTH] /
+                            unp_info[ReportFields.UNIPROT_SEQ_LENGTH]
+                        ) * 100 if unp_info[ReportFields.UNIPROT_SEQ_LENGTH] else None
                     ),
                 }
                 if filter_by_size:
-                    dict_to_add["uniprot_complex_size"] = unp_info.get(
-                        "uniprot_complex_size", 0
+                    dict_to_add[ReportFields.UNIPROT_COMPLEX_SIZE] = unp_info.get(
+                        ReportFields.UNIPROT_COMPLEX_SIZE, 0
                     )
                 df_rows.append(dict_to_add)
 
-        columns = [
-            "pdb_id", "uniprot_accession",
-            "source_organism", "taxonomy_id", "chain_id",
-            "pdb_seq_length", "uniprot_seq_length", "coverage", "pdb_complex_size"
-        ]
-        if filter_by_size:
-            columns.append("uniprot_complex_size")
+        columns = list(ReportFields)
+        if filter_by_size is None:
+            columns.remove(ReportFields.UNIPROT_COMPLEX_SIZE)
 
         filtered_df_rows = []
-        for pdb_id, group in pd.DataFrame(df_rows).groupby("pdb_id"):
+        for pdb_id, group in pd.DataFrame(df_rows).groupby(ReportFields.PDB_ID):
             if any(
-                row["coverage"] <= self.coverage_cutoff
+                row[ReportFields.COVERAGE] <= self.coverage_cutoff
                 for _, row in group.iterrows()
             ):
                 filtered_df_rows.extend(group.to_dict("records"))
 
-        filtered_pdb_ids = {row["pdb_id"] for row in filtered_df_rows}
-        print(len(filtered_pdb_ids), f"PDB IDs with coverage <= {self.coverage_cutoff}%")
+        filtered_pdb_ids = {row[ReportFields.PDB_ID] for row in filtered_df_rows}
 
         workbook = Workbook()
         worksheet = workbook.active
@@ -709,14 +932,16 @@ class BenchmarkProcessor:
 
         filtered_map = {}
         for pdb_id, chain_info in self.pdb_info_map.items():
-            assembly_chain_ids = [uniprot_info["chain_id"] for uniprot_info in chain_info]
-            assembly_chain_ids = [c for ch_ids in assembly_chain_ids for c in ch_ids]
-            chain_ids_to_check = set(chain_ids.get(pdb_id, []))
-            if chain_ids_to_check.issubset(set(assembly_chain_ids)):
-                for chain_id in chain_ids_to_check.intersection(set(assembly_chain_ids)):
+            assembly_chains = [
+                uniprot_info[ReportFields.CHAIN_ID] for uniprot_info in chain_info
+            ]
+            assembly_chains = [c for ch_ids in assembly_chains for c in ch_ids]
+            chains_to_check = set(chain_ids.get(pdb_id, []))
+            if chains_to_check.issubset(set(assembly_chains)):
+                for chain_id in chains_to_check.intersection(set(assembly_chains)):
                     for uniprot_info in chain_info:
-                        if chain_id in uniprot_info["chain_id"]:
-                            uniprot_info["chain_id"] = [chain_id]
+                        if chain_id in uniprot_info[ReportFields.CHAIN_ID]:
+                            uniprot_info[ReportFields.CHAIN_ID] = [chain_id]
                 filtered_map[pdb_id] = chain_info
         return filtered_map
 
@@ -728,7 +953,43 @@ class BenchmarkProcessor:
         only_heterodimers: bool = True,
         overwrite: bool = False,
         **kwargs,
-    ):
+    ) -> set[str]:
+        """ Worker method for the class
+
+        Steps:
+            - Query PDB search API for identifiers if needed
+            - Query PDB data API for information
+            - Process the results from the PDB data API
+            - Fetch UniProt sequence lengths
+            - Update the PDB info map with UniProt sequence lengths
+            - Filter bad identifiers from the PDB info map
+            - Generate a coverage report and save it to an Excel file
+
+        ## Arguments:
+
+        - **output_dir (str | Path)**:<br />
+            Path to the directory where output files will be saved.
+
+        - **prefix (str, optional):**:<br />
+            A prefix to add to the output filenames. Defaults to "zdock".
+
+        - **filter_by_size (int, optional):**:<br />
+            Filter complexes by size. If provided, only complexes with a size
+            less than or equal to this value will be included in the report.
+            Defaults to 5120.
+
+        - **only_heterodimers (bool, optional):**:<br />
+            Whether to include only heterodimer complexes in the report.
+            Defaults to True.
+
+        - **overwrite (bool, optional):**:<br />
+            Whether to overwrite existing output files. Defaults to False.
+
+        ## Returns:
+
+        - **set[str]**:<br />
+            A set of filtered PDB IDs.
+        """
 
         if self.id_type != self.return_type:
             self.d_identifiers = self.query_pdb_search_api(
@@ -774,7 +1035,25 @@ class BenchmarkProcessor:
         return self.filtered_pdb_ids
 
     @staticmethod
-    def add_dockq_to_report(report_path, dockq_scores, dockq_cutoff=0):
+    def add_dockq_to_report(
+        report_path: str | Path,
+        dockq_scores: dict[str, float],
+        dockq_cutoff: float = 0,
+    ):
+        """ Add DockQ column to the benchmark report
+
+        ## Arguments:
+
+        - **report_path (str | Path)**:<br />
+            Path to the benchmark report Excel file.
+
+        - **dockq_scores (dict[str, float])**:<br />
+            A dictionary mapping identifiers to their corresponding DockQ scores.
+
+        - **dockq_cutoff (float, optional):**:<br />
+            The DockQ score cutoff for filtering rows. Defaults to 0.
+        """
+
         post_processor = ReportProcessor(report_path=report_path)
         post_processor.run(
             dockq_scores=dockq_scores,
