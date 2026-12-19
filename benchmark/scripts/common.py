@@ -449,7 +449,15 @@ class ReportProcessor(WSProcessor):
         """
 
         self.add_dockq_scores(dockq_scores=dockq_scores)
-        self.unmerge_cells_in_column(col_id=1)
+
+        merged_col_indices = set()
+        for cell_range in self.worksheet.merged_cells.ranges:
+            for col_idx in range(cell_range.min_col, cell_range.max_col + 1):
+                merged_col_indices.add(col_idx)
+        merged_col_indices = sorted(list(merged_col_indices))
+        for col_id in merged_col_indices:
+            self.unmerge_cells_in_column(col_id=col_id)
+
         self.filter_by_dockq(
             dockq_cutoff=dockq_cutoff,
             dockq_scores=dockq_scores,
@@ -458,10 +466,12 @@ class ReportProcessor(WSProcessor):
             col_id=self.worksheet.max_column,
             reference_column=1,
         )
-        self.merge_cells_in_column(
-            col_id=1,
-            reference_column=1,
-        )
+        for col_id in sorted(merged_col_indices, reverse=True):
+            self.merge_cells_in_column(
+                col_id=col_id,
+                reference_column=1,
+            )
+
         self.workbook.save(self.report_path)
 
     def add_dockq_scores(self, dockq_scores: dict[str, float]):
@@ -898,6 +908,12 @@ class BenchmarkProcessor:
         ws_processor.worksheet.append(columns)
         for row in filtered_df_rows:
             ws_processor.worksheet.append([row[col] for col in columns])
+
+        if filter_by_size:
+            ws_processor.merge_cells_in_column(
+                col_id=columns.index(ReportFields.UNIPROT_COMPLEX_SIZE) + 1,
+                reference_column=1
+            )
 
         ws_processor.merge_cells_in_column(
             col_id=1,
