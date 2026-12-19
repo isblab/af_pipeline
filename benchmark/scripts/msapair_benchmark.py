@@ -106,6 +106,7 @@ def main(
 ):
 
     dockq_cutoff=args.dockq_cutoff
+    coverage_cutoff=args.coverage_cutoff
     overwrite=args.overwrite
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -118,7 +119,7 @@ def main(
 
     benchmark_processor = BenchmarkProcessor(
         identifiers=assembly_ids,
-        coverage_cutoff=args.coverage_cutoff,
+        coverage_cutoff=coverage_cutoff,
         return_type="assembly",
         output_dir=output_dir,
     )
@@ -148,6 +149,18 @@ def main(
         report_path=report_path,
         dockq_scores=dockq_scores,
         dockq_cutoff=dockq_cutoff,
+    )
+
+    filtered_assembly_ids_with_dockq = [
+        assembly_id for assembly_id in filtered_assembly_ids
+        if dockq_scores.get(assembly_id, 0) >= dockq_cutoff
+    ]
+    print(
+        f"Filtered {len(filtered_assembly_ids_with_dockq)} Assembly IDs after applying:\n"
+        f"- coverage cutoff of {coverage_cutoff}%\n"
+        f"- DockQ cutoff of {dockq_cutoff}\n"
+        "- only heterodimers\n"
+        "- size filter of 5120 residues"
     )
 
 if __name__ == "__main__":

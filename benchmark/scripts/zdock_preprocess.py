@@ -145,6 +145,7 @@ def main(args: argparse.Namespace):
     dockq_cutoff = args.dockq_cutoff
     coverage_cutoff = args.coverage_cutoff
     overwrite = args.overwrite
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     pdb_ids, chain_ids = parse_input(zdock_xlsx=zdock_xlsx)
 
@@ -184,6 +185,18 @@ def main(args: argparse.Namespace):
         report_path=report_path,
         dockq_scores=dockq_scores,
         dockq_cutoff=dockq_cutoff,
+    )
+
+    filtered_pdb_ids_with_dockq = [
+        pdb_id for pdb_id in filtered_pdb_ids
+        if dockq_scores.get(pdb_id, 0) >= dockq_cutoff
+    ]
+    print(
+        f"Filtered {len(filtered_pdb_ids_with_dockq)} PDB IDs after applying:\n"
+        f"- coverage cutoff of {coverage_cutoff}%\n"
+        f"- DockQ cutoff of {dockq_cutoff}\n"
+        "- only heterodimers\n"
+        "- size filter of 5120 residues"
     )
 
 if __name__ == "__main__":
