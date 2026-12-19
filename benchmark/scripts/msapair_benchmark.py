@@ -129,6 +129,7 @@ def main(
         output_dir=output_dir,
         prefix=f"msapair_{pred_type}",
         filter_by_size=5120,
+        filter_chains_by_res_count=10,
         only_heterodimers=only_heterodimers,
         overwrite=overwrite,
     )

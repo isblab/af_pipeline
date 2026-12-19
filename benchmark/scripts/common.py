@@ -380,7 +380,8 @@ class WSProcessor:
     def merge_cells_in_column(
         self,
         col_id: int,
-        reference_column: int
+        reference_column: int,
+        keep: str = "first",
     ):
         """ Merge cells in a column based on cell values in reference column
 
@@ -398,15 +399,19 @@ class WSProcessor:
 
         first_row = 2
         total_rows = self.worksheet.max_row
-        while first_row <= total_rows + 1:
+        while first_row <= total_rows:
             reference_id = self.worksheet.cell(first_row, reference_column).value
             last_row = first_row
             while (
-                last_row < total_rows + 1 and
+                last_row < total_rows and
                 self.worksheet.cell(last_row + 1, reference_column).value == reference_id
             ):
                 last_row += 1
             if last_row > first_row:
+                if keep == "last":
+                    self.worksheet.cell(first_row, col_id).value = (
+                        self.worksheet.cell(last_row, col_id).value
+                    )
                 self.worksheet.merge_cells(
                     start_row=first_row,
                     start_column=col_id,
@@ -448,8 +453,6 @@ class ReportProcessor(WSProcessor):
             The DockQ score cutoff for filtering rows.
         """
 
-        self.add_dockq_scores(dockq_scores=dockq_scores)
-
         merged_col_indices = set()
         for cell_range in self.worksheet.merged_cells.ranges:
             for col_idx in range(cell_range.min_col, cell_range.max_col + 1):
@@ -457,6 +460,8 @@ class ReportProcessor(WSProcessor):
         merged_col_indices = sorted(list(merged_col_indices))
         for col_id in merged_col_indices:
             self.unmerge_cells_in_column(col_id=col_id)
+
+        self.add_dockq_scores(dockq_scores=dockq_scores)
 
         self.filter_by_dockq(
             dockq_cutoff=dockq_cutoff,
@@ -759,6 +764,7 @@ class BenchmarkProcessor:
     def update_map_info_with_lengths(
         self,
         add_complex_size: bool = True,
+        ignore_chains_below: int = 0,
     ) -> dict[str, list[dict]]:
         """ Add UniProt sequence length to pdb-uniprot map
 
@@ -777,8 +783,8 @@ class BenchmarkProcessor:
             pdb_uniprot_map with UniProt sequence lengths added to each chain.
         """
 
-        bad_pdbs = []
-        for pdb_id, chain_info in self.pdb_info_map.items():
+        bad_identifiers = []
+        for identifier, chain_info in self.pdb_info_map.items():
             if add_complex_size:
                 lengths_from_uniprot = {
                     unp_info[ReportFields.UNIPROT_ACCESSION]: self.uniprot_seq_lengths.get(
@@ -792,17 +798,18 @@ class BenchmarkProcessor:
                         len(unp_info.get(ReportFields.CHAIN_ID, []))
                     )
                     for unp_info in chain_info
+                    if unp_info[ReportFields.PDB_SEQ_LENGTH] > ignore_chains_below
                 )
             for unp_info in chain_info:
                 uniprot_accession = unp_info[ReportFields.UNIPROT_ACCESSION]
                 length_from_uniprot = self.uniprot_seq_lengths.get(uniprot_accession, None)
                 if length_from_uniprot is None: # accessions removed from uniprot
-                    bad_pdbs.append(pdb_id)
+                    bad_identifiers.append(identifier)
                 unp_info[ReportFields.UNIPROT_SEQ_LENGTH] = length_from_uniprot
                 if add_complex_size:
                     unp_info[ReportFields.UNIPROT_COMPLEX_SIZE] = complex_size
 
-        return bad_pdbs
+        return bad_identifiers
 
     def filter_bad_ids(self, bad_identifiers: list[str]) -> dict[str, list[dict]]:
         """ Filter bad identifiers from the PDB info map
@@ -820,9 +827,9 @@ class BenchmarkProcessor:
         """
 
         self.pdb_info_map = {
-            pdb_id: chain_info
-            for pdb_id, chain_info in self.pdb_info_map.items()
-            if pdb_id not in bad_identifiers
+            identifier: chain_info
+            for identifier, chain_info in self.pdb_info_map.items()
+            if identifier not in bad_identifiers
         }
         return self.pdb_info_map
 
@@ -831,6 +838,7 @@ class BenchmarkProcessor:
         save_path: str | Path,
         only_heterodimers: bool=True,
         filter_by_size: int | None=None,
+        filter_chains_by_res_count: int | None=None,
     ):
         """ Create a benchmark report
 
@@ -847,12 +855,25 @@ class BenchmarkProcessor:
             Filter complexes by size. If provided, only complexes with a size
             less than or equal to this value will be included in the report.
             Defaults to None (no size filtering).
+
+        - **filter_chains_by_res_count (int | None, optional):**:<br />
+            Filter chains by residue count. If provided, only chains with a residue
+            count greater than this value will be included in the report.
+            Defaults to None (no residue count filtering).
+            Note: This also updates PDB complex size to reflect the removal of
+            chains below the threshold.
         """
 
         df_rows = []
         unique_uniprots = self.get_unique_uniprot_ids(return_type="dict")
         for pdb_id, chain_info in self.pdb_info_map.items():
+            to_subtract = 0
             unique_uniprots_in_complex = unique_uniprots.get(pdb_id, set())
+            if len(unique_uniprots_in_complex) < 2:
+                warnings.warn(
+                    f"Skipping {pdb_id} as it has less than 2 unique UniProt IDs."
+                )
+                continue  # Skip if less than 2 unique UniProt IDs
             if only_heterodimers:
                 if (# Skip if not a hetero-dimer
                     len(unique_uniprots_in_complex) != 2
@@ -866,13 +887,17 @@ class BenchmarkProcessor:
                     unp_info.get(ReportFields.UNIPROT_COMPLEX_SIZE, 0) > filter_by_size
                 ):
                     continue  # Skip if complex size exceeds the filter limit
+                if filter_chains_by_res_count is not None:
+                    if unp_info.get(ReportFields.PDB_SEQ_LENGTH, 0) <= filter_chains_by_res_count:
+                        to_subtract += unp_info.get(ReportFields.PDB_SEQ_LENGTH, 0)
+                        continue  # Skip if chain residue count is below the filter limit
                 dict_to_add = {
                     ReportFields.PDB_ID: pdb_id,
                     ReportFields.UNIPROT_ACCESSION: unp_info[ReportFields.UNIPROT_ACCESSION],
                     ReportFields.SOURCE_ORGANISM: "|".join(unp_info[ReportFields.SOURCE_ORGANISM]),
                     ReportFields.TAXONOMY_ID: "|".join(unp_info[ReportFields.TAXONOMY_ID]),
                     ReportFields.PDB_SEQ_LENGTH: unp_info[ReportFields.PDB_SEQ_LENGTH],
-                    ReportFields.PDB_COMPLEX_SIZE: unp_info[ReportFields.PDB_COMPLEX_SIZE],
+                    ReportFields.PDB_COMPLEX_SIZE: unp_info[ReportFields.PDB_COMPLEX_SIZE] - to_subtract,
                     ReportFields.UNIPROT_SEQ_LENGTH: unp_info[ReportFields.UNIPROT_SEQ_LENGTH],
                     ReportFields.CHAIN_ID: "|".join(unp_info[ReportFields.CHAIN_ID]),
                     ReportFields.COVERAGE: (
@@ -908,6 +933,12 @@ class BenchmarkProcessor:
         ws_processor.worksheet.append(columns)
         for row in filtered_df_rows:
             ws_processor.worksheet.append([row[col] for col in columns])
+
+        ws_processor.merge_cells_in_column(
+            col_id=columns.index(ReportFields.PDB_COMPLEX_SIZE) + 1,
+            reference_column=1,
+            keep="last",
+        )
 
         if filter_by_size:
             ws_processor.merge_cells_in_column(
@@ -966,6 +997,7 @@ class BenchmarkProcessor:
         output_dir: str | Path,
         prefix: str = "zdock",
         filter_by_size: int = 5120,
+        filter_chains_by_res_count: int = 0,
         only_heterodimers: bool = True,
         overwrite: bool = False,
         **kwargs,
@@ -1038,7 +1070,10 @@ class BenchmarkProcessor:
             overwrite=overwrite,
         )
 
-        bad_identifiers = self.update_map_info_with_lengths(add_complex_size=True)
+        bad_identifiers = self.update_map_info_with_lengths(
+            add_complex_size=True,
+            ignore_chains_below=filter_chains_by_res_count,
+        )
 
         self.filter_bad_ids(bad_identifiers=bad_identifiers)
 
@@ -1046,6 +1081,7 @@ class BenchmarkProcessor:
             save_path=output_dir / f"{prefix}_preprocessed_lengths.xlsx",
             only_heterodimers=only_heterodimers,
             filter_by_size=filter_by_size,
+            filter_chains_by_res_count=filter_chains_by_res_count,
         )
 
         return self.filtered_pdb_ids
