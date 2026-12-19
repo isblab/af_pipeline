@@ -161,6 +161,9 @@ def main(args: argparse.Namespace):
     filtered_pdb_ids = benchmark_processor.process(
         output_dir=output_dir,
         prefix="zdock",
+        filter_by_size=5120,
+        filter_chains_by_res_count=0,
+        filter_by_entity_count=2,
         overwrite=overwrite,
     )
 

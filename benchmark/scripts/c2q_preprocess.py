@@ -161,7 +161,8 @@ def main(args: argparse.Namespace):
         output_dir=output_dir,
         prefix="c2q",
         filter_by_size=5120,
-        only_heterodimers=True,
+        filter_chains_by_res_count=0,
+        filter_by_entity_count=2,
         overwrite=overwrite,
     )
 

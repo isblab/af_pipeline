@@ -102,7 +102,8 @@ def prepare_dockq_input(
 def main(
     args: argparse.Namespace,
     pred_type: str = "HD439",
-    only_heterodimers: bool = False
+    # only_heterodimers: bool = False
+    filter_by_entity_count: int | None = None,
 ):
 
     dockq_cutoff=args.dockq_cutoff
@@ -129,8 +130,8 @@ def main(
         output_dir=output_dir,
         prefix=f"msapair_{pred_type}",
         filter_by_size=5120,
-        filter_chains_by_res_count=10,
-        only_heterodimers=only_heterodimers,
+        filter_chains_by_res_count=10, # authors ignore chains < 10 residues
+        filter_by_entity_count=filter_by_entity_count,
         overwrite=overwrite,
     )
 
@@ -198,8 +199,8 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    main(args=args, pred_type="HD439", only_heterodimers=True)
-    main(args=args, pred_type="trimer", only_heterodimers=False)
-    main(args=args, pred_type="tetramer", only_heterodimers=False)
-    main(args=args, pred_type="pentamer", only_heterodimers=False)
-    main(args=args, pred_type="hexamer", only_heterodimers=False)
+    main(args=args, pred_type="HD439", filter_by_entity_count=2)
+    main(args=args, pred_type="trimer", filter_by_entity_count=3)
+    main(args=args, pred_type="tetramer", filter_by_entity_count=4)
+    main(args=args, pred_type="pentamer", filter_by_entity_count=5)
+    main(args=args, pred_type="hexamer", filter_by_entity_count=6)
