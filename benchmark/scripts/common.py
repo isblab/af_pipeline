@@ -224,17 +224,22 @@ class InfoParser:
 
             entity_info = instance.get("polymer_entity", {})
 
-            uniprot_ids = entity_info.get(
+            uniprot_ids_info = entity_info.get(
                 "rcsb_polymer_entity_container_identifiers", {}
             ).get("reference_sequence_identifiers", [])
-            if uniprot_ids is None:
+            if uniprot_ids_info is None:
                 warnings.warn(f"No UniProt IDs found for {self.identifier}. Skipping.")
                 continue # Skip if no UniProt IDs are found
 
             taxonomy_count = entity_info.get("rcsb_polymer_entity", {}).get(
                 "rcsb_source_taxonomy_count", 0
             )
-            if taxonomy_count > 1:
+            unique_uniprot_ids = {
+                uniprot_id.get("database_accession")
+                for uniprot_id in uniprot_ids_info
+                if uniprot_id.get("database_name") == "UniProt"
+            }
+            if taxonomy_count > 1 or len(set(unique_uniprot_ids)) > 1:
                 warnings.warn(f"Chimeric entity found for {self.identifier}. Skipping.")
                 continue  # Skip if the entity is chimeric
 
@@ -260,7 +265,7 @@ class InfoParser:
 
             complex_size += instance_seq_length if instance_seq_length is not None else 0
 
-            for uniprot_id in uniprot_ids:
+            for uniprot_id in uniprot_ids_info:
                 if uniprot_id.get("database_name") == "UniProt":
                     uniprot_accession = uniprot_id.get("database_accession")
                     hit_map[self.identifier].append({
@@ -290,17 +295,22 @@ class InfoParser:
 
         for entity in entities:
 
-            uniprot_ids = entity.get(
+            uniprot_ids_info = entity.get(
                 "rcsb_polymer_entity_container_identifiers", {}
             ).get("reference_sequence_identifiers", [])
-            if uniprot_ids is None:
+            if uniprot_ids_info is None:
                 warnings.warn(f"No UniProt IDs found for {self.identifier}. Skipping.")
                 continue # Skip if no UniProt IDs are found
 
             taxonomy_count = entity.get("rcsb_polymer_entity", {}).get(
                 "rcsb_source_taxonomy_count", 0
             )
-            if taxonomy_count > 1:
+            unique_uniprot_ids = {
+                uniprot_id.get("database_accession")
+                for uniprot_id in uniprot_ids_info
+                if uniprot_id.get("database_name") == "UniProt"
+            }
+            if taxonomy_count > 1 or len(set(unique_uniprot_ids)) > 1:
                 warnings.warn(f"Chimeric entity found for {self.identifier}. Skipping.")
                 continue  # Skip if the entity is chimeric
 
@@ -331,7 +341,7 @@ class InfoParser:
                     if auth_asym_id is not None:
                         chain_ids.append(auth_asym_id)
 
-            for uniprot_id in uniprot_ids:
+            for uniprot_id in uniprot_ids_info:
                 if uniprot_id.get("database_name") == "UniProt":
                     uniprot_accession = uniprot_id.get("database_accession")
                     hit_map[self.identifier].append({
