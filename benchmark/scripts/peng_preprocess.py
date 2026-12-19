@@ -11,7 +11,8 @@ from scripts.common import BenchmarkProcessor
 TABLES = {
     "S4": {
         "name": "Table S4 Dataset of Benchmark-IV.xlsx", # protein-protein
-        "last_row": 208, # 1-indexed
+        "sheet_name": "Feuil1", #"hetero",
+        "last_row": 208, #37, # 1-indexed
         "header_rows": [0, 1],
         "columns": {
             "dockq": ("AlphaFold3", "DockQ"),
@@ -20,6 +21,7 @@ TABLES = {
     },
     "S5": {
         "name": "Table S5 Dataset of Benchmark-V.xlsx", # protein-peptide
+        "sheet_name": "all_tmscore_lddt_dockq",
         "last_row": 81, # 1-indexed
         "header_rows": [0],
         "columns": {
@@ -62,37 +64,44 @@ def parse_input(
     header_rows = table["header_rows"]
     df = pd.read_excel(
         os.path.join(peng_supmat_dir, table_name),
+        sheet_name=table["sheet_name"],
         header=header_rows,
         nrows=last_row-len(header_rows),
     )
     if dockq_cutoff is not None:
         df = df[df[table["columns"]["dockq"]] >= dockq_cutoff]
     pdb_ids = df[table["columns"]["pdb_id"]].tolist()
-    return pdb_ids
+    dockq_scores = {
+        f"{pdb_id.upper()}-1": dockq
+        for pdb_id, dockq in zip(pdb_ids, df[table["columns"]["dockq"]].tolist())
+    }
+    return pdb_ids, dockq_scores
 
 def main(
     args: argparse.Namespace,
     table: str = TABLES["S4"],
     only_heterodimers: bool = True
 ):
-
     output_dir = Path(args.output_dir)
+    dockq_cutoff = args.dockq_cutoff
+    coverage_cutoff = args.coverage_cutoff
     output_dir.mkdir(parents=True, exist_ok=True)
     table_id = table["name"].split(" ")[1]
 
-    pdb_ids = parse_input(
+    pdb_ids, dockq_scores = parse_input(
         table=table,
         peng_supmat_dir=Path(args.peng_supmat_dir),
-        dockq_cutoff=args.dockq_cutoff,
+        dockq_cutoff=dockq_cutoff,
     )
 
     benchmark_processor = BenchmarkProcessor(
         identifiers=pdb_ids,
-        coverage_cutoff=args.coverage_cutoff,
+        coverage_cutoff=coverage_cutoff,
         return_type="assembly",
         output_dir=output_dir,
     )
 
+    # assuming assembly 1
     filtered_pdb_ids = benchmark_processor.process(
         output_dir=output_dir,
         prefix=f"peng_{table_id}",
@@ -100,6 +109,20 @@ def main(
         only_heterodimers=only_heterodimers,
         overwrite=args.overwrite,
         filter_on_d_identifiers=lambda x: [id for id in x if id.endswith("-1")],
+    )
+
+    report_path = output_dir / f"peng_{table_id}_preprocessed_lengths.xlsx"
+    BenchmarkProcessor.add_dockq_to_report(
+        report_path=report_path,
+        dockq_scores=dockq_scores,
+        dockq_cutoff=dockq_cutoff,
+    )
+
+    print(
+        f"Filtered {len(filtered_pdb_ids)} PDB IDs after applying:\n"
+        f"- coverage cutoff of {coverage_cutoff}%\n"
+        f"- DockQ cutoff of {dockq_cutoff}\n"
+        "- size filter of 5120 residues"
     )
 
 if __name__ == "__main__":
@@ -136,5 +159,5 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    main(args, table=TABLES["S4"], only_heterodimers=True)
-    main(args, table=TABLES["S5"], only_heterodimers=True)
+    main(args, table=TABLES["S4"], only_heterodimers=False)
+    main(args, table=TABLES["S5"], only_heterodimers=False)

@@ -128,13 +128,14 @@ def parse_input(
 
     df = pd.read_csv(c2q_csv, header=0)
     df = df[df["model"].str.contains("model_0")]
-    print(f"Filtered {len(df)} rows for model_0 from C2Q CSV")
     if dockq_cutoff is not None:
         df = df[df["DockQ"] >= dockq_cutoff]
-        print(f"Filtered {len(df)} rows based on DockQ cutoff of {dockq_cutoff}")
     model_ids = df["model"].tolist()
     pdb_ids = [model_id.split("_")[1] for model_id in model_ids]
-    return pdb_ids
+    dockq_scores = {
+        pdb_id.upper(): dockq for pdb_id, dockq in zip(pdb_ids, df["DockQ"].tolist())
+    }
+    return pdb_ids, dockq_scores
 
 def main(args: argparse.Namespace):
 
@@ -146,7 +147,7 @@ def main(args: argparse.Namespace):
 
     os.makedirs(output_dir, exist_ok=True)
 
-    pdb_ids = parse_input(c2q_csv=c2q_csv, dockq_cutoff=dockq_cutoff)
+    pdb_ids, dockq_scores = parse_input(c2q_csv=c2q_csv, dockq_cutoff=dockq_cutoff)
 
     benchmark_processor = BenchmarkProcessor(
         identifiers=pdb_ids,
@@ -155,13 +156,27 @@ def main(args: argparse.Namespace):
         output_dir=output_dir,
     )
 
-    # report_path = output_dir / f"c2q_preprocessed_lengths.xlsx"
+    report_path = output_dir / f"c2q_preprocessed_lengths.xlsx"
     filtered_pdb_ids = benchmark_processor.process(
         output_dir=output_dir,
         prefix="c2q",
         filter_by_size=5120,
         only_heterodimers=True,
         overwrite=overwrite,
+    )
+
+    BenchmarkProcessor.add_dockq_to_report(
+        report_path=report_path,
+        dockq_scores=dockq_scores,
+        dockq_cutoff=dockq_cutoff,
+    )
+
+    print(
+        f"Filtered {len(filtered_pdb_ids)} PDB IDs after applying:\n"
+        f"- coverage cutoff of {coverage_cutoff}%\n"
+        f"- DockQ cutoff of {dockq_cutoff}\n"
+        "- only heterodimers\n"
+        "- size filter of 5120 residues"
     )
 
     # pae_json_dir = C2Q["pae_json_dir"]
