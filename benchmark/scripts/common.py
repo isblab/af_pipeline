@@ -730,13 +730,17 @@ class BenchmarkProcessor:
                 for uniprot_id in chain_info
             })
         elif return_type == "dict":
-            all_uniprot_ids = {
-                identifier: {
-                    uniprot_id[ReportFields.UNIPROT_ACCESSION]
-                    for uniprot_id in chain_info
-                }
-                for identifier, chain_info in self.pdb_info_map.items()
-            }
+            all_uniprot_ids = defaultdict(dict)
+            for identifier, chain_info in self.pdb_info_map.items():
+                for uniprot_id in chain_info:
+                    chain_id = uniprot_id.get(ReportFields.CHAIN_ID)
+                    uniprot_accession = uniprot_id.get(ReportFields.UNIPROT_ACCESSION)
+                    if chain_id is None:
+                        continue  # Skip if chain_id is None
+                    if chain_id not in all_uniprot_ids[identifier]:
+                        all_uniprot_ids[identifier][chain_id] = [uniprot_accession]
+                    else:
+                        all_uniprot_ids[identifier][chain_id].append(uniprot_accession)
         return all_uniprot_ids
 
     def fetch_uniprot_sequence_lengths(
@@ -846,7 +850,7 @@ class BenchmarkProcessor:
     def generate_coverage_report(
         self,
         save_path: str | Path,
-        only_heterodimers: bool=True,
+        filter_by_entity_count: int | None=None,
         filter_by_size: int | None=None,
         filter_chains_by_res_count: int | None=None,
     ):
@@ -878,17 +882,15 @@ class BenchmarkProcessor:
         unique_uniprots = self.get_unique_uniprot_ids(return_type="dict")
         for pdb_id, chain_info in self.pdb_info_map.items():
             to_subtract = 0
-            unique_uniprots_in_complex = unique_uniprots.get(pdb_id, set())
-            if len(unique_uniprots_in_complex) < 2:
-                warnings.warn(
-                    f"Skipping {pdb_id} as it has less than 2 unique UniProt IDs."
-                )
-                continue  # Skip if less than 2 unique UniProt IDs
-            if only_heterodimers:
-                if (# Skip if not a hetero-dimer
-                    len(unique_uniprots_in_complex) != 2
-                ) or (# Skip if not a hetero-dimer with exactly 2 chains
-                    len(unique_uniprots_in_complex) == 2 and len(chain_info) != 2
+            unique_uniprots_in_chain = unique_uniprots.get(pdb_id, {}).get(
+                ReportFields.CHAIN_ID, []
+            )
+            if isinstance(filter_by_entity_count, int) and filter_by_entity_count > 0:
+                if (# Skip if not a hetero-n-mer
+                    len(unique_uniprots_in_chain) != filter_by_entity_count
+                ) or (# Skip if hetero-n-mer but not all/additional chains present
+                    len(unique_uniprots_in_chain) == filter_by_entity_count and
+                    len(chain_info) != filter_by_entity_count
                 ):
                     continue
             for unp_info in chain_info:
@@ -1008,7 +1010,7 @@ class BenchmarkProcessor:
         prefix: str = "zdock",
         filter_by_size: int = 5120,
         filter_chains_by_res_count: int = 0,
-        only_heterodimers: bool = True,
+        filter_by_entity_count: int | None = None,
         overwrite: bool = False,
         **kwargs,
     ) -> set[str]:
@@ -1089,7 +1091,7 @@ class BenchmarkProcessor:
 
         self.filtered_pdb_ids = self.generate_coverage_report(
             save_path=output_dir / f"{prefix}_preprocessed_lengths.xlsx",
-            only_heterodimers=only_heterodimers,
+            filter_by_entity_count=filter_by_entity_count,
             filter_by_size=filter_by_size,
             filter_chains_by_res_count=filter_chains_by_res_count,
         )

@@ -80,7 +80,7 @@ def parse_input(
 def main(
     args: argparse.Namespace,
     table: str = TABLES["S4"],
-    only_heterodimers: bool = True
+    filter_by_entity_count: int | None = None,
 ):
     output_dir = Path(args.output_dir)
     dockq_cutoff = args.dockq_cutoff
@@ -106,7 +106,8 @@ def main(
         output_dir=output_dir,
         prefix=f"peng_{table_id}",
         filter_by_size=5120,
-        only_heterodimers=only_heterodimers,
+        filter_chains_by_res_count=0,
+        filter_by_entity_count=filter_by_entity_count,
         overwrite=args.overwrite,
         filter_on_d_identifiers=lambda x: [id for id in x if id.endswith("-1")],
     )
@@ -159,5 +160,5 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    main(args, table=TABLES["S4"], only_heterodimers=False)
-    main(args, table=TABLES["S5"], only_heterodimers=False)
+    main(args, table=TABLES["S4"], filter_by_entity_count=None)
+    main(args, table=TABLES["S5"], filter_by_entity_count=None)
