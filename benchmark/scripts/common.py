@@ -21,6 +21,7 @@ RETURN_DATA_LISTS = {
         "rcsb_entry_container_identifiers.entry_id",
         "polymer_entities.entity_poly.rcsb_entity_polymer_type",
         "polymer_entities.entity_poly.rcsb_sample_sequence_length",
+        "polymer_entities.polymer_entity_instances.rcsb_polymer_instance_info.modeled_residue_count",
         "polymer_entities.polymer_entity_instances.rcsb_polymer_entity_instance_container_identifiers.asym_id",
         "polymer_entities.polymer_entity_instances.rcsb_polymer_entity_instance_container_identifiers.auth_asym_id",
         "polymer_entities.rcsb_entity_source_organism.ncbi_scientific_name",
@@ -263,8 +264,6 @@ class InfoParser:
                 "rcsb_polymer_instance_info", {}
             ).get("modeled_residue_count", 0)
 
-            complex_size += instance_seq_length if instance_seq_length is not None else 0
-
             for uniprot_id in uniprot_ids_info:
                 if uniprot_id.get("database_name") == "UniProt":
                     uniprot_accession = uniprot_id.get("database_accession")
@@ -273,7 +272,6 @@ class InfoParser:
                         ReportFields.SOURCE_ORGANISM: source_organisms,
                         ReportFields.TAXONOMY_ID: tax_ids,
                         ReportFields.PDB_SEQ_LENGTH: instance_seq_length,
-                        ReportFields.PDB_COMPLEX_SIZE: complex_size,
                         ReportFields.CHAIN_ID: chain_id,
                     })
 
@@ -291,7 +289,6 @@ class InfoParser:
 
         hit_map = defaultdict(list)
         entities = self.hit.get("polymer_entities", [])
-        complex_size = 0
 
         for entity in entities:
 
@@ -326,32 +323,27 @@ class InfoParser:
                     )
                     tax_ids.append(str(tax_id) if tax_id is not None else "")
 
-            seq_length = entity.get("entity_poly", {}).get(
-                "rcsb_sample_sequence_length", None
-            )
-
-            chain_ids = []
             entity_instances = entity.get("polymer_entity_instances", [])
-            complex_size += len(entity_instances)*seq_length if seq_length is not None else 0
             if entity_instances:
                 for instance in entity_instances:
-                    auth_asym_id = instance.get(
+                    chain_id = instance.get(
                         "rcsb_polymer_entity_instance_container_identifiers", {}
                     ).get("auth_asym_id", None)
-                    if auth_asym_id is not None:
-                        chain_ids.append(auth_asym_id)
 
-            for uniprot_id in uniprot_ids_info:
-                if uniprot_id.get("database_name") == "UniProt":
-                    uniprot_accession = uniprot_id.get("database_accession")
-                    hit_map[self.identifier].append({
-                        ReportFields.UNIPROT_ACCESSION: uniprot_accession,
-                        ReportFields.SOURCE_ORGANISM: source_organisms,
-                        ReportFields.TAXONOMY_ID: tax_ids,
-                        ReportFields.PDB_SEQ_LENGTH: seq_length,
-                        ReportFields.PDB_COMPLEX_SIZE: complex_size,
-                        ReportFields.CHAIN_ID: chain_ids
-                    })
+                    seq_length = instance.get(
+                        "rcsb_polymer_instance_info", {}
+                    ).get("modeled_residue_count", None)
+
+                    for uniprot_id in uniprot_ids_info:
+                        if uniprot_id.get("database_name") == "UniProt":
+                            uniprot_accession = uniprot_id.get("database_accession")
+                            hit_map[self.identifier].append({
+                                ReportFields.UNIPROT_ACCESSION: uniprot_accession,
+                                ReportFields.SOURCE_ORGANISM: source_organisms,
+                                ReportFields.TAXONOMY_ID: tax_ids,
+                                ReportFields.PDB_SEQ_LENGTH: seq_length,
+                                ReportFields.CHAIN_ID: chain_id,
+                            })
 
         return hit_map
 
@@ -775,21 +767,8 @@ class BenchmarkProcessor:
                 json.dump(self.uniprot_seq_lengths, f, indent=4)
         return self.uniprot_seq_lengths
 
-    def update_map_info_with_lengths(
-        self,
-        add_complex_size: bool = True,
-        ignore_chains_below: int = 0,
-    ) -> dict[str, list[dict]]:
+    def update_map_info_with_lengths(self) -> dict[str, list[dict]]:
         """ Add UniProt sequence length to pdb-uniprot map
-
-        ## Arguments:
-
-        - **pdb_uniprot_map (dict[str, list[dict]])**:<br />
-            A dictionary mapping PDB IDs to lists of dictionaries containing
-            information for each chain in the PDB entry.
-
-        - **uniprot_seq_lengths (dict[str, int])**:<br />
-            A dictionary mapping UniProt accessions to their sequence lengths.
 
         ## Returns:
 
@@ -798,32 +777,147 @@ class BenchmarkProcessor:
         """
 
         bad_identifiers = []
-        for identifier, chain_info in self.pdb_info_map.items():
-            if add_complex_size:
-                lengths_from_uniprot = {
-                    unp_info[ReportFields.UNIPROT_ACCESSION]: self.uniprot_seq_lengths.get(
-                        unp_info[ReportFields.UNIPROT_ACCESSION], 0
-                    )
-                    for unp_info in chain_info
-                }
-                complex_size = sum(
-                    (
-                        lengths_from_uniprot[unp_info[ReportFields.UNIPROT_ACCESSION]] *
-                        len(unp_info.get(ReportFields.CHAIN_ID, []))
-                    )
-                    for unp_info in chain_info
-                    if unp_info[ReportFields.PDB_SEQ_LENGTH] > ignore_chains_below
-                )
-            for unp_info in chain_info:
-                uniprot_accession = unp_info[ReportFields.UNIPROT_ACCESSION]
+        for id, id_info in self.pdb_info_map.items():
+            for chain_info in id_info:
+                uniprot_accession = chain_info[ReportFields.UNIPROT_ACCESSION]
                 length_from_uniprot = self.uniprot_seq_lengths.get(uniprot_accession, None)
                 if length_from_uniprot is None: # accessions removed from uniprot
-                    bad_identifiers.append(identifier)
-                unp_info[ReportFields.UNIPROT_SEQ_LENGTH] = length_from_uniprot
-                if add_complex_size:
-                    unp_info[ReportFields.UNIPROT_COMPLEX_SIZE] = complex_size
+                    bad_identifiers.append(id)
+                chain_info[ReportFields.UNIPROT_SEQ_LENGTH] = length_from_uniprot
+        self.pdb_info_map = self.filter_bad_ids(bad_identifiers=bad_identifiers)
 
-        return bad_identifiers
+        return self.pdb_info_map
+
+    def update_map_info_with_complex_size(self) -> dict[str, list[dict]]:
+        """ Add complex size to pdb-uniprot map
+
+        ## Returns:
+
+        - **dict[str, list[dict]]**:<br />
+            pdb_uniprot_map with complex sizes added to each chain.
+        """
+
+        for id, id_info in self.pdb_info_map.items():
+            # sum of uniprot seq lengths * number of chains in the complex
+            complex_size = sum(
+                chain_info.get(ReportFields.UNIPROT_SEQ_LENGTH, 0) *
+                len(chain_info.get(ReportFields.CHAIN_ID, []))
+                for chain_info in id_info
+            )
+            for chain_info in id_info:
+                chain_info[ReportFields.UNIPROT_COMPLEX_SIZE] = complex_size
+
+            # sum of pdb seq lengths * number of chains in the complex
+            complex_size = sum(
+                chain_info.get(ReportFields.PDB_SEQ_LENGTH, 0) *
+                len(chain_info.get(ReportFields.CHAIN_ID, []))
+                for chain_info in id_info
+            )
+            for chain_info in id_info:
+                chain_info[ReportFields.PDB_COMPLEX_SIZE] = complex_size
+
+        return self.pdb_info_map
+
+    def filter_by_entity_count(self, entity_count: int) -> dict[str, list[dict]]:
+        """ Filter the pdb info map based on entity count
+        This can be used to filter out only heteromeric complexes
+
+        ## Arguments:
+
+        - **entity_count (int)**:<br />
+            The number of unique UniProt IDs that should be present in the complex.
+
+        ## Returns:
+
+        - **dict[str, list[dict]]**:<br />
+            A filtered dictionary mapping PDB IDs to lists of dictionaries containing
+            information for each chain in the PDB entry, excluding complexes that do not
+            have the specified number of unique UniProt IDs.
+        """
+
+        bad_identifiers = []
+        for id, id_info in self.pdb_info_map.items():
+            unique_uniprots = set()
+            for chain_info in id_info:
+                unique_uniprots.add(chain_info[ReportFields.UNIPROT_ACCESSION])
+            if len(unique_uniprots) != entity_count:
+                bad_identifiers.append(id)
+        self.pdb_info_map = self.filter_bad_ids(bad_identifiers=bad_identifiers)
+        return self.pdb_info_map
+
+    def filter_by_instance_count(self, instance_count: int) -> dict[str, list[dict]]:
+        """ Filter the pdb info map based on instance count
+
+        ## Arguments:
+
+        - **instance_count (int)**:<br />
+            The number of instances that should be present in the complex.
+
+        ## Returns:
+
+        - **dict[str, list[dict]]**:<br />
+            A filtered dictionary mapping PDB IDs to lists of dictionaries containing
+            information for each chain in the PDB entry, excluding complexes that do not
+            have the specified number of instances.
+        """
+
+        bad_identifiers = []
+        for id, id_info in self.pdb_info_map.items():
+            if len(id_info) != instance_count:
+                bad_identifiers.append(id)
+        self.pdb_info_map = self.filter_bad_ids(bad_identifiers=bad_identifiers)
+        return self.pdb_info_map
+
+    def filter_by_size(self, size: int) -> dict[str, list[dict]]:
+        """ Filter the pdb info map based on the size of the complex
+
+        ## Arguments:
+
+        - **size (int)**:<br />
+            The maximum size of the complex. Complexes larger than this size will
+            be filtered out.
+
+        ## Returns:
+
+        - **dict[str, list[dict]]**:<br />
+            A filtered dictionary mapping PDB IDs to lists of dictionaries containing
+            information for each chain in the PDB entry, excluding complexes that
+            exceed the specified size.
+        """
+
+        bad_identifiers = []
+        for id, id_info in self.pdb_info_map.items():
+            complex_size = id_info[0][ReportFields.UNIPROT_COMPLEX_SIZE]
+            if complex_size > size:
+                bad_identifiers.append(id)
+        self.pdb_info_map = self.filter_bad_ids(bad_identifiers=bad_identifiers)
+        return self.pdb_info_map
+
+    def filter_chains_by_res_count(self, res_count: int) -> dict[str, list[dict]]:
+        """ Filter out chains in each complex based on residue count.
+
+        ## Arguments:
+
+        - **res_count (int)**:<br />
+            The minimum number of residues a chain must have to be retained in
+            the complex.
+
+        ## Returns:
+
+        - **dict[str, list[dict]]**:<br />
+            A filtered dictionary mapping PDB IDs to lists of dictionaries containing
+            information for each chain in the PDB entry, excluding chains that do not
+            meet the specified residue count threshold.
+        """
+
+        for id, id_info in self.pdb_info_map.items():
+            idx_to_filter = []
+            for idx, chain_info in enumerate(id_info):
+                if chain_info.get(ReportFields.PDB_SEQ_LENGTH, 0) < res_count:
+                    idx_to_filter.append(idx)
+            for idx in reversed(idx_to_filter):
+                del id_info[idx]
+        return self.pdb_info_map
 
     def filter_bad_ids(self, bad_identifiers: list[str]) -> dict[str, list[dict]]:
         """ Filter bad identifiers from the PDB info map
@@ -841,103 +935,55 @@ class BenchmarkProcessor:
         """
 
         self.pdb_info_map = {
-            identifier: chain_info
-            for identifier, chain_info in self.pdb_info_map.items()
-            if identifier not in bad_identifiers
+            id: id_info
+            for id, id_info in self.pdb_info_map.items()
+            if id not in bad_identifiers
         }
         return self.pdb_info_map
 
-    def generate_coverage_report(
-        self,
-        save_path: str | Path,
-        filter_by_entity_count: int | None=None,
-        filter_by_size: int | None=None,
-        filter_chains_by_res_count: int | None=None,
-    ):
+    def generate_coverage_report(self, save_path: str | Path):
         """ Create a benchmark report
 
         ## Arguments:
 
         - **save_path (str | Path)**:<br />
             Path to save the benchmark report.
-
-        - **only_heterodimers (bool, optional):**:<br />
-            Whether to include only heterodimer complexes in the report.
-            Defaults to True.
-
-        - **filter_by_size (int | None, optional):**:<br />
-            Filter complexes by size. If provided, only complexes with a size
-            less than or equal to this value will be included in the report.
-            Defaults to None (no size filtering).
-
-        - **filter_chains_by_res_count (int | None, optional):**:<br />
-            Filter chains by residue count. If provided, only chains with a residue
-            count greater than this value will be included in the report.
-            Defaults to None (no residue count filtering).
-            Note: This also updates PDB complex size to reflect the removal of
-            chains below the threshold.
         """
 
         df_rows = []
-        unique_uniprots = self.get_unique_uniprot_ids(return_type="dict")
-        for pdb_id, chain_info in self.pdb_info_map.items():
-            to_subtract = 0
-            unique_uniprots_in_chain = unique_uniprots.get(pdb_id, {}).get(
-                ReportFields.CHAIN_ID, []
-            )
-            if isinstance(filter_by_entity_count, int) and filter_by_entity_count > 0:
-                if (# Skip if not a hetero-n-mer
-                    len(unique_uniprots_in_chain) != filter_by_entity_count
-                ) or (# Skip if hetero-n-mer but not all/additional chains present
-                    len(unique_uniprots_in_chain) == filter_by_entity_count and
-                    len(chain_info) != filter_by_entity_count
-                ):
-                    continue
-            for unp_info in chain_info:
-                if (
-                    filter_by_size is not None and
-                    unp_info.get(ReportFields.UNIPROT_COMPLEX_SIZE, 0) > filter_by_size
-                ):
-                    continue  # Skip if complex size exceeds the filter limit
-                if filter_chains_by_res_count is not None:
-                    if unp_info.get(ReportFields.PDB_SEQ_LENGTH, 0) <= filter_chains_by_res_count:
-                        to_subtract += unp_info.get(ReportFields.PDB_SEQ_LENGTH, 0)
-                        continue  # Skip if chain residue count is below the filter limit
+        for id, id_info in self.pdb_info_map.items():
+            for chain_info in id_info:
                 dict_to_add = {
-                    ReportFields.PDB_ID: pdb_id,
-                    ReportFields.UNIPROT_ACCESSION: unp_info[ReportFields.UNIPROT_ACCESSION],
-                    ReportFields.SOURCE_ORGANISM: "|".join(unp_info[ReportFields.SOURCE_ORGANISM]),
-                    ReportFields.TAXONOMY_ID: "|".join(unp_info[ReportFields.TAXONOMY_ID]),
-                    ReportFields.PDB_SEQ_LENGTH: unp_info[ReportFields.PDB_SEQ_LENGTH],
-                    ReportFields.PDB_COMPLEX_SIZE: unp_info[ReportFields.PDB_COMPLEX_SIZE] - to_subtract,
-                    ReportFields.UNIPROT_SEQ_LENGTH: unp_info[ReportFields.UNIPROT_SEQ_LENGTH],
-                    ReportFields.CHAIN_ID: "|".join(unp_info[ReportFields.CHAIN_ID]),
+                    ReportFields.PDB_ID: id,
+                    ReportFields.UNIPROT_ACCESSION: chain_info[ReportFields.UNIPROT_ACCESSION],
+                    ReportFields.SOURCE_ORGANISM: "|".join(chain_info[ReportFields.SOURCE_ORGANISM]),
+                    ReportFields.TAXONOMY_ID: "|".join(chain_info[ReportFields.TAXONOMY_ID]),
+                    ReportFields.PDB_SEQ_LENGTH: chain_info[ReportFields.PDB_SEQ_LENGTH],
+                    ReportFields.PDB_COMPLEX_SIZE: chain_info[ReportFields.PDB_COMPLEX_SIZE],
+                    ReportFields.UNIPROT_SEQ_LENGTH: chain_info[ReportFields.UNIPROT_SEQ_LENGTH],
+                    ReportFields.CHAIN_ID: "|".join(chain_info[ReportFields.CHAIN_ID]),
                     ReportFields.COVERAGE: (
                         (
-                            unp_info[ReportFields.PDB_SEQ_LENGTH] /
-                            unp_info[ReportFields.UNIPROT_SEQ_LENGTH]
-                        ) * 100 if unp_info[ReportFields.UNIPROT_SEQ_LENGTH] else None
+                            chain_info[ReportFields.PDB_SEQ_LENGTH] /
+                            chain_info[ReportFields.UNIPROT_SEQ_LENGTH]
+                        ) * 100 if chain_info[ReportFields.UNIPROT_SEQ_LENGTH] else None
+                    ),
+                    ReportFields.UNIPROT_COMPLEX_SIZE: chain_info.get(
+                        ReportFields.UNIPROT_COMPLEX_SIZE, 0
                     ),
                 }
-                if filter_by_size:
-                    dict_to_add[ReportFields.UNIPROT_COMPLEX_SIZE] = unp_info.get(
-                        ReportFields.UNIPROT_COMPLEX_SIZE, 0
-                    )
                 df_rows.append(dict_to_add)
-
         columns = list(ReportFields)
-        if filter_by_size is None:
-            columns.remove(ReportFields.UNIPROT_COMPLEX_SIZE)
 
         filtered_df_rows = []
-        for pdb_id, group in pd.DataFrame(df_rows).groupby(ReportFields.PDB_ID):
+        for id, group in pd.DataFrame(df_rows).groupby(ReportFields.PDB_ID):
             if any(
                 row[ReportFields.COVERAGE] <= self.coverage_cutoff
                 for _, row in group.iterrows()
             ):
                 filtered_df_rows.extend(group.to_dict("records"))
 
-        filtered_pdb_ids = {row[ReportFields.PDB_ID] for row in filtered_df_rows}
+        filtered_ids = {row[ReportFields.PDB_ID] for row in filtered_df_rows}
 
         workbook = Workbook()
         worksheet = workbook.active
@@ -952,11 +998,10 @@ class BenchmarkProcessor:
             keep="last",
         )
 
-        if filter_by_size:
-            ws_processor.merge_cells_in_column(
-                col_id=columns.index(ReportFields.UNIPROT_COMPLEX_SIZE) + 1,
-                reference_column=1
-            )
+        ws_processor.merge_cells_in_column(
+            col_id=columns.index(ReportFields.UNIPROT_COMPLEX_SIZE) + 1,
+            reference_column=1
+        )
 
         ws_processor.merge_cells_in_column(
             col_id=1,
@@ -965,7 +1010,7 @@ class BenchmarkProcessor:
 
         ws_processor.workbook.save(save_path)
 
-        return filtered_pdb_ids
+        return filtered_ids
 
     def filter_by_chain_ids(
         self,
@@ -991,17 +1036,18 @@ class BenchmarkProcessor:
 
         filtered_map = {}
         for pdb_id, chain_info in self.pdb_info_map.items():
-            assembly_chains = [
-                uniprot_info[ReportFields.CHAIN_ID] for uniprot_info in chain_info
-            ]
-            assembly_chains = [c for ch_ids in assembly_chains for c in ch_ids]
             chains_to_check = set(chain_ids.get(pdb_id, []))
-            if chains_to_check.issubset(set(assembly_chains)):
-                for chain_id in chains_to_check.intersection(set(assembly_chains)):
-                    for uniprot_info in chain_info:
-                        if chain_id in uniprot_info[ReportFields.CHAIN_ID]:
-                            uniprot_info[ReportFields.CHAIN_ID] = [chain_id]
-                filtered_map[pdb_id] = chain_info
+            filtered_chain_info = []
+            for uniprot_info in chain_info:
+                filtered_chains = [
+                    chain_id for chain_id in uniprot_info[ReportFields.CHAIN_ID]
+                    if chain_id in chains_to_check
+                ]
+                if filtered_chains:
+                    uniprot_info[ReportFields.CHAIN_ID] = filtered_chains
+                    filtered_chain_info.append(uniprot_info)
+            if filtered_chain_info:
+                filtered_map[pdb_id] = filtered_chain_info
         return filtered_map
 
     def process(
@@ -1011,6 +1057,7 @@ class BenchmarkProcessor:
         filter_by_size: int = 5120,
         filter_chains_by_res_count: int = 0,
         filter_by_entity_count: int | None = None,
+        filter_by_instance_count: int | None = None,
         overwrite: bool = False,
         **kwargs,
     ) -> set[str]:
@@ -1068,9 +1115,7 @@ class BenchmarkProcessor:
             prefix=prefix,
             overwrite=overwrite,
         )
-        self.process_pdb_data_api_results(
-            results=results,
-        )
+        self.process_pdb_data_api_results(results=results)
 
         if hasattr(self, "chain_ids_to_filter"):
             self.pdb_info_map = self.filter_by_chain_ids(
@@ -1082,18 +1127,25 @@ class BenchmarkProcessor:
             overwrite=overwrite,
         )
 
-        bad_identifiers = self.update_map_info_with_lengths(
-            add_complex_size=True,
-            ignore_chains_below=filter_chains_by_res_count,
-        )
+        self.update_map_info_with_lengths()
 
-        self.filter_bad_ids(bad_identifiers=bad_identifiers)
+        if filter_chains_by_res_count is not None:
+            self.filter_chains_by_res_count(res_count=filter_chains_by_res_count)
+
+        if filter_by_entity_count is not None:
+            self.filter_by_entity_count(entity_count=filter_by_entity_count)
+
+        if filter_by_instance_count is not None:
+            self.filter_by_instance_count(instance_count=filter_by_instance_count)
+
+        self.update_map_info_with_complex_size()
+
+        if filter_by_size is not None:
+            self.filter_by_size(size=filter_by_size)
+
 
         self.filtered_pdb_ids = self.generate_coverage_report(
             save_path=output_dir / f"{prefix}_preprocessed_lengths.xlsx",
-            filter_by_entity_count=filter_by_entity_count,
-            filter_by_size=filter_by_size,
-            filter_chains_by_res_count=filter_chains_by_res_count,
         )
 
         return self.filtered_pdb_ids
