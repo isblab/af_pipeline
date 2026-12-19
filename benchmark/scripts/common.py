@@ -721,18 +721,7 @@ class BenchmarkProcessor:
                 for chain_info in self.pdb_info_map.values()
                 for uniprot_id in chain_info
             })
-        elif return_type == "dict":
-            all_uniprot_ids = defaultdict(dict)
-            for identifier, chain_info in self.pdb_info_map.items():
-                for uniprot_id in chain_info:
-                    chain_id = uniprot_id.get(ReportFields.CHAIN_ID)
-                    uniprot_accession = uniprot_id.get(ReportFields.UNIPROT_ACCESSION)
-                    if chain_id is None:
-                        continue  # Skip if chain_id is None
-                    if chain_id not in all_uniprot_ids[identifier]:
-                        all_uniprot_ids[identifier][chain_id] = [uniprot_accession]
-                    else:
-                        all_uniprot_ids[identifier][chain_id].append(uniprot_accession)
+
         return all_uniprot_ids
 
     def fetch_uniprot_sequence_lengths(
