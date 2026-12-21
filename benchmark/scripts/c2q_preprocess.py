@@ -58,6 +58,10 @@ def main(args: argparse.Namespace):
     coverage_cutoff = args.coverage_cutoff
     overwrite = args.overwrite
 
+    if args.ignore_warnings:
+        import warnings
+        warnings.filterwarnings("ignore")
+
     os.makedirs(output_dir, exist_ok=True)
 
     pdb_ids, dockq_scores = parse_input(c2q_csv=c2q_csv, dockq_cutoff=dockq_cutoff)
@@ -124,6 +128,11 @@ if __name__ == "__main__":
         "--overwrite",
         action="store_true",
         help="Overwrite existing output files",
+    )
+    parser.add_argument(
+        "--ignore_warnings",
+        action="store_true",
+        help="Ignore warnings during processing",
     )
     args = parser.parse_args()
 

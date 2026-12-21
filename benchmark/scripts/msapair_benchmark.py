@@ -102,8 +102,8 @@ def prepare_dockq_input(
 def main(
     args: argparse.Namespace,
     pred_type: str = "HD439",
-    # only_heterodimers: bool = False
     filter_by_entity_count: int | None = None,
+    filter_by_instance_count: int | None = None,
 ):
 
     dockq_cutoff=args.dockq_cutoff
@@ -111,6 +111,10 @@ def main(
     overwrite=args.overwrite
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.ignore_warnings:
+        import warnings
+        warnings.filterwarnings("ignore")
 
     ids_file = Path(BENCHMARK_DIR) / PRED_TYPES[pred_type]["ids"]
     gt_dir = Path(BENCHMARK_DIR) / PRED_TYPES[pred_type]["gt"]
@@ -130,8 +134,9 @@ def main(
         output_dir=output_dir,
         prefix=f"msapair_{pred_type}",
         filter_by_size=5120,
-        filter_chains_by_res_count=10, # authors ignore chains < 10 residues
+        filter_chains_by_res_count=30, # authors ignore chains < 30 residues
         filter_by_entity_count=filter_by_entity_count,
+        filter_by_instance_count=filter_by_instance_count,
         overwrite=overwrite,
     )
 
@@ -196,6 +201,11 @@ if __name__ == "__main__":
         "--overwrite",
         action="store_true",
         help="Overwrite existing output files",
+    )
+    parser.add_argument(
+        "--ignore_warnings",
+        action="store_true",
+        help="Ignore warnings during processing",
     )
     args = parser.parse_args()
 

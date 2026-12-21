@@ -147,6 +147,10 @@ def main(args: argparse.Namespace):
     overwrite = args.overwrite
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    if args.ignore_warnings:
+        import warnings
+        warnings.filterwarnings("ignore")
+
     pdb_ids, chain_ids = parse_input(zdock_xlsx=zdock_xlsx)
 
     benchmark_processor = BenchmarkProcessor(
@@ -233,6 +237,11 @@ if __name__ == "__main__":
         "--overwrite",
         action="store_true",
         help="Overwrite existing output files",
+    )
+    parser.add_argument(
+        "--ignore_warnings",
+        action="store_true",
+        help="Ignore warnings during processing",
     )
     args = parser.parse_args()
 

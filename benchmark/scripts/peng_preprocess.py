@@ -88,6 +88,10 @@ def main(
     output_dir.mkdir(parents=True, exist_ok=True)
     table_id = table["name"].split(" ")[1]
 
+    if args.ignore_warnings:
+        import warnings
+        warnings.filterwarnings("ignore")
+
     pdb_ids, dockq_scores = parse_input(
         table=table,
         peng_supmat_dir=Path(args.peng_supmat_dir),
@@ -157,6 +161,11 @@ if __name__ == "__main__":
         "--overwrite",
         action="store_true",
         help="Overwrite existing output files",
+    )
+    parser.add_argument(
+        "--ignore_warnings",
+        action="store_true",
+        help="Ignore warnings during processing",
     )
     args = parser.parse_args()
 
