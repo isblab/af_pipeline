@@ -1,11 +1,7 @@
-import argparse
 import os
-import json
-import zipfile
-import numpy as np
+import argparse
 import pandas as pd
 from pathlib import Path
-from Bio.PDB import FastMMCIFParser
 
 import sys
 BENCHMARK_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -16,89 +12,6 @@ C2Q = {
     "pae_json_dir": Path(BENCHMARK_DIR) / "datasets/c2q_preprocessed/combined_json",
     "model_dir": Path(BENCHMARK_DIR) / "datasets/c2q_preprocessed/models",
 }
-
-def get_chain_lengths_from_cif(cif_path: str) -> dict:
-    """ Get chain lengths from a CIF file
-
-    ## Arguments:
-
-    - **cif_path (str)**:<br />
-        Path to the CIF file
-
-    ## Returns:
-    - **dict**:<br />
-        Dictionary with chain IDs as keys and lengths as values
-    """
-
-    parser = FastMMCIFParser(QUIET=True)
-    structure = parser.get_structure("structure", cif_path)
-    chain_lengths = {}
-    for model in structure:
-        for chain in model:
-            chain_id = chain.id
-            length = len(list(chain.get_residues()))
-            chain_lengths[chain_id] = length
-    return chain_lengths
-
-def get_min_pae(pae_matrix: np.ndarray, cif_path: str) -> np.ndarray:
-    """ From a M*M matrix get M length array of minimum PAE values
-
-    ## Arguments:
-
-    - **pae_matrix (np.ndarray)**:<br />
-        A square matrix of pairwise alignment errors
-    - **cif_path (str)**:<br />
-        Path to the CIF file
-
-    ## Returns:
-
-    - **np.ndarray**:<br />
-        Array of minimum PAE values for each residue
-    """
-
-    chain_lengths = get_chain_lengths_from_cif(cif_path)
-    # ignore intra-chain PAE values while calculating minimum PAE values
-    for chain_id, length in chain_lengths.items():
-        start_idx = sum(list(chain_lengths.values())[:list(chain_lengths.keys()).index(chain_id)])
-        end_idx = start_idx + length
-        pae_matrix[start_idx:end_idx, start_idx:end_idx] = np.inf
-
-    min_pae = np.min(pae_matrix, axis=1)
-    return min_pae
-
-def get_count_below_cutoff(min_pae: np.ndarray, cutoff: float) -> int:
-    """ Count number of values below cutoff
-
-    ## Arguments:
-
-    - **min_pae (np.ndarray)**:<br />
-        _description_
-    - **cutoff (float)**:<br />
-        _description_
-
-    ## Returns:
-    - **int**:<br />
-        _description_
-    """
-    count_below_cutoff = np.sum(min_pae < cutoff)
-    return count_below_cutoff
-
-def get_count_above_cutoff(min_pae: np.ndarray, cutoff: float) -> int:
-    """ Count number of values above cutoff
-
-    ## Arguments:
-
-    - **min_pae (np.ndarray)**:<br />
-        _description_
-    - **cutoff (float)**:<br />
-        _description_
-
-    ## Returns:
-    - **int**:<br />
-        _description_
-    """
-    count_above_cutoff = np.sum(min_pae > cutoff)
-    return count_above_cutoff
 
 # Incorrect (Fnat < 0.1 or (LRMS > 10 and iRMS > 4.0)),
 # Acceptable ((Fnat ≥ 0.1 and Fnat < 0.3) and (LRMS ≤ 10.0 or iRMS ≤ 4.0) or (Fnat ≥ 0.3 and LRMS > 5.0 and iRMS > 2.0)),
@@ -179,35 +92,6 @@ def main(args: argparse.Namespace):
         "- only heterodimers\n"
         "- size filter of 5120 residues"
     )
-
-    # pae_json_dir = C2Q["pae_json_dir"]
-    # model_dir = C2Q["model_dir"]
-
-    # min_pae_cutoff = 5
-    # min_pae_dict = {}
-
-    # for pdb_id in filtered_pdb_ids:
-    #     json_zip = os.path.join(pae_json_dir, f"fold_{pdb_id.lower()}_model_0_combined_json.json.zip")
-    #     cif_path = os.path.join(model_dir, f"fold_{pdb_id.lower()}_model_0.cif")
-    #     if json_zip.endswith(".zip"):
-    #         json_zip_path = os.path.join(pae_json_dir, json_zip)
-    #         with zipfile.ZipFile(json_zip_path, 'r') as zip_ref:
-    #             with zip_ref.open(zip_ref.namelist()[0]) as json_file:
-    #                 data = json.load(json_file)
-    #                 pae_mat = np.array(data["pae"])
-    #                 min_pae = get_min_pae(pae_mat, cif_path)
-    #                 count_below_cutoff = get_count_below_cutoff(min_pae, min_pae_cutoff)
-    #                 min_pae_dict[pdb_id] = {
-    #                     "size": len(min_pae),
-    #                     "count_below_cutoff": int(count_below_cutoff),
-    #                     "fraction_below_cutoff": float(count_below_cutoff / len(min_pae)) if len(min_pae) > 0 else None
-    #                 }
-
-    # min_pae_df = pd.DataFrame.from_dict(min_pae_dict, orient="index")
-    # min_pae_df.index.name = "pdb_id"
-    # min_pae_save_path = os.path.join(args.output_dir, "c2q_preprocessed_min_pae_summary.xlsx")
-    # min_pae_df.to_excel(min_pae_save_path)
-
 
 if __name__ == "__main__":
 
