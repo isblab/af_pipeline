@@ -34,11 +34,17 @@ def rigid_body_extractor(
     pred_to_analyse,
     cut_type="homogeneous",
     save_structure=False,
+    save_assessment=False,
+    show_on_pae_matrix=False,
     overwrite=False,
 ):
 
     structure_path = pred_to_analyse.get(BestPredictionFields.STRUCTURE_PATH, None)
     data_path = pred_to_analyse.get(BestPredictionFields.DATA_PATH, None)
+    if structure_path is None or data_path is None:
+        raise ValueError(f"Missing structure or data path for prediction: {pred_to_analyse}")
+    elif not Path(structure_path).exists() or not Path(data_path).exists():
+        raise FileNotFoundError(f"Structure or data file does not exist for prediction: {pred_to_analyse}")
     dir_name = Path(structure_path).stem
     file_name = f"{dir_name}_rigid_bodies"
     save_dir = Path(BENCHMARK_DIR) / "output" / dataset_name / sub_name / f"experiment_{experiment_idx}" / library / file_name
@@ -86,16 +92,18 @@ def rigid_body_extractor(
         prefix="",
     )
 
-    rigid_bodies_extractor.assess_rigid_bodies(
-        domains=domains,
-        output_dir=save_dir,
-    )
+    if save_assessment:
+        rigid_bodies_extractor.assess_rigid_bodies(
+            domains=domains,
+            output_dir=save_dir,
+        )
 
-    rigid_bodies_extractor.show_rigid_bodies_on_pae_matrix(
-        domains=domains,
-        output_dir=save_dir,
-        color_scheme=ColorMapScheme.STANDARD,
-    )
+    if show_on_pae_matrix:
+        rigid_bodies_extractor.show_rigid_bodies_on_pae_matrix(
+            domains=domains,
+            output_dir=save_dir,
+            color_scheme=ColorMapScheme.STANDARD,
+        )
 
     return save_dir
 
@@ -148,6 +156,18 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
+        "--save_assessment",
+        action="store_true",
+        help="Save rigid body assessment results",
+    )
+
+    parser.add_argument(
+        "--show_on_pae_matrix",
+        action="store_true",
+        help="Show rigid bodies on PAE matrix",
+    )
+
+    parser.add_argument(
         "--overwrite",
         action="store_true",
         help="Overwrite existing results",
@@ -166,12 +186,14 @@ if __name__ == "__main__":
             dataset_dir = Path(BENCHMARK_DIR) / info["dataset_dir"]
             pred_dict = {}
             pdb_files = (Path(BENCHMARK_DIR) / info.get("pdb_dir")).glob("**/*.pdb")
+            if len(list(pdb_files)) == 0:
+                pdb_files = (Path(BENCHMARK_DIR) / info.get("pdb_dir")).glob("**/*.cif")
             pae_files = (Path(BENCHMARK_DIR) / info.get("pae_dir")).glob("**/*.json")
             # one-to-one mapping of pdb_files and pae_files based on stem name
             pdb_dict = {pdb_file.stem: pdb_file for pdb_file in pdb_files}
             pae_dict = {pae_file.stem: pae_file for pae_file in pae_files}
             common_stems = set(pdb_dict.keys()).intersection(set(pae_dict.keys()))
-            for stem in common_stems:
+            for stem in sorted(common_stems):
                 pred_dict[stem] = {
                     BestPredictionFields.STRUCTURE_PATH: str(pdb_dict[stem]),
                     BestPredictionFields.DATA_PATH: str(pae_dict[stem]),
@@ -207,6 +229,8 @@ if __name__ == "__main__":
                             pred_to_analyse=pred_to_analyse,
                             cut_type=cut_type,
                             save_structure=args.save_structure,
+                            save_assessment=args.save_assessment,
+                            show_on_pae_matrix=args.show_on_pae_matrix,
                             overwrite=args.overwrite,
                         )
                         # print(f"Rigid bodies extracted and saved for {pred_head} in {save_dir}")
@@ -231,6 +255,8 @@ if __name__ == "__main__":
                                     pred_to_analyse,
                                     cut_type,
                                     args.save_structure,
+                                    args.save_assessment,
+                                    args.show_on_pae_matrix,
                                     args.overwrite
                                 )
                             )
