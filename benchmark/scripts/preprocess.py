@@ -52,3 +52,16 @@ casp_results = {
 # save casp_results to casp_results.json
 with open(dataset_dir / "casp_results.json", "w") as f:
     json.dump(casp_results, f, indent=4)
+
+# afragmenter cath_test_set
+cath_test_set = json.load(open(Path(BENCHMARK_DIR) / "input" / "afragmenter" / "cath_test_set.json", "r"))
+cath_results = {
+    entry["uniprot_id"]: get_domains(entry["true_chopping"],separator="_")
+    for entry in cath_test_set
+}
+
+dataset_dir = Path(BENCHMARK_DIR) / "datasets" / "afragmenter" / "cath_test_set"
+dataset_dir.mkdir(parents=True, exist_ok=True)
+# save cath_results to cath_results.json
+with open(dataset_dir / "cath_test_set_results.json", "w") as f:
+    json.dump(cath_results, f, indent=4)
