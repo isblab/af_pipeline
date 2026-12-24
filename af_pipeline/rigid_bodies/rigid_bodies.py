@@ -723,7 +723,7 @@ class RigidBodies:
         self,
         domains: List[Dict[str, List[Tuple[str, int]]]],
         output_dir: str,
-        color_scheme: ColorMapScheme.STANDARD,
+        color_scheme: ColorMapScheme = ColorMapScheme.STANDARD,
     ) -> None:
         """ Show the rigid bodies on the PAE matrix plot as rectangular patches.
 
