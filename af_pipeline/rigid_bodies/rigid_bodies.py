@@ -162,6 +162,7 @@ class RigidBodies:
         min_res: int = RBCons.min_res,
         min_proteins: int = RBCons.min_proteins,
         plddt_filter: bool = RBCons.plddt_filter,
+        n_iterations: int = RBCons.n_iterations,
         cut_type: str = RBCons.cut_type,
         save_dir: Optional[str] = None,
     ) -> List[Dict[str, List[Tuple[str, int]]]]:
@@ -211,6 +212,7 @@ class RigidBodies:
                 pae_cutoff=self.pae_cutoff,
                 graph_resolution=self.resolution,
                 random_seed=self.random_seed,
+                n_iterations=n_iterations,
             )
 
         elif self.library == CommunityDetectionLibrary.NETWORKX:

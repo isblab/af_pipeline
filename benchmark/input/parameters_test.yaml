@@ -1,0 +1,34 @@
+datasets:
+  - "afragmenter:cath_test_set"
+
+dataset_info:
+  afragmenter:
+    cath_test_set:
+      dataset_dir: "datasets/afragmenter/cath_test_set"
+      pdb_dir: "af_predictions/afragmenter/cath_test_set/structure"
+      pae_dir: "af_predictions/afragmenter/cath_test_set/pae"
+      author_results: "datasets/afragmenter/cath_test_set/cath_test_set_results.json"
+
+experiments:
+
+  # experiment 0
+  - library: ["afragmenter"]
+    threshold: [1, 2]
+    resolution: [0.5, 0.6]
+    min_res: 10
+
+  # experiment 1
+  - library: ["paris"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: [0.4, 0.5]
+    cut_type: ["heterogeneous", "homogeneous"]
+    min_res: 10
+
+  # experiment 2
+  - library: ["igraph"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: [0.4, 0.5]
+    resolution: [0.5, 0.6]
+    min_res: 10

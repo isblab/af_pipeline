@@ -147,6 +147,8 @@ class RigidBodiesConstants:
     """ Whether to filter out residues with low pLDDT scores when extracting rigid bodies."""
     random_seed = RANDOM_SEED
     """ Random seed for reproducibility in community detection using fast label propagation."""
+    n_iterations = -1
+    """ Number of iterations for the igraph community detection algorithm. (Default is -1, which means no limit)"""
     valid_rb_out_fmts = [
         FileFormat.TXT,
         FileFormat.JSON,

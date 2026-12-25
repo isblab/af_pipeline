@@ -1,0 +1,50 @@
+datasets:
+  - "afragmenter:cath_test_set"
+
+dataset_info:
+  afragmenter:
+    cath_test_set:
+      dataset_dir: "datasets/afragmenter/cath_test_set"
+      pdb_dir: "af_predictions/afragmenter/cath_test_set/structure"
+      pae_dir: "af_predictions/afragmenter/cath_test_set/pae"
+      author_results: "datasets/afragmenter/cath_test_set/cath_test_set_results.json"
+
+experiments:
+
+  # experiment 0
+  - library: ["afragmenter"]
+    threshold: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    resolution: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    min_res: 10
+
+  # experiment 1
+  - library: ["paris"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    cut_type: ["heterogeneous", "homogeneous"]
+    min_res: 10
+
+  # experiment 2
+  - library: ["igraph"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    resolution: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
+    min_res: 10
+
+  # experiment 3
+  - library: ["igraph_auto"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    resolution: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
+    min_res: 10
+
+  # experiment 4
+  - library: ["networkx"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    resolution: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
+    min_res: 10
