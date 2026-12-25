@@ -846,11 +846,18 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
+        "--sample_n",
+        type=int,
+        default=-1,
+        help="Number of predictions to sample from the dataset (default: -1, use all)",
+    )
+
+    parser.add_argument(
         "--overwrite",
         action="store_true",
         help="Overwrite existing results",
     )
 
     args = parser.parse_args()
-    main(args, sample_n=10)
-    main(args, sample_n=10)
+    main(args, sample_n=args.sample_n)
+    main(args, sample_n=args.sample_n)
