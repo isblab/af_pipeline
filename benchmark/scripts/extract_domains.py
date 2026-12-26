@@ -412,24 +412,39 @@ def rigid_body_extractor(
             rigid_bodies=domains,
         )
     except TimeoutError:
-        domains = rigid_bodies_extractor.extract_rigid_bodies(
-            pae_matrix=rigid_bodies_extractor.avg_pae,
-            min_res=min_res,
-            min_proteins=min_proteins,
-            plddt_filter=True,
-            cut_type=cut_type,
-            n_iterations=20,
-        )
-        signal.alarm(0)
-        domains = rigid_bodies_extractor._keep_residue_numbers_only(
-            rigid_bodies=domains,
-        )
         print(f"Timeout occurred while extracting rigid bodies for {result_head}. Using fallback method.")
+        try_again = True
     except Exception as e:
         print(f"Error occurred while extracting rigid bodies: {e}")
         domains = [{"A": list(range(1, rigid_bodies_extractor.avg_pae.shape[0] + 1))}]
     finally:
         signal.alarm(0)
+
+    if try_again:
+        try:
+            signal.signal(signal.SIGALRM, timeout_handler)
+            signal.alarm(kwargs.get("timeout", TIMEOUT))
+            domains = rigid_bodies_extractor.extract_rigid_bodies(
+                pae_matrix=rigid_bodies_extractor.avg_pae,
+                min_res=min_res,
+                min_proteins=min_proteins,
+                plddt_filter=True,
+                cut_type=cut_type,
+                n_iterations=20,
+                best_n=1,
+            )
+            signal.alarm(0)
+            domains = rigid_bodies_extractor._keep_residue_numbers_only(
+                rigid_bodies=domains,
+            )
+        except TimeoutError:
+            print(f"Timeout occurred while extracting rigid bodies for {result_head}. Using fallback method.")
+            domains = [{"A": list(range(1, rigid_bodies_extractor.avg_pae.shape[0] + 1))}]
+        except Exception as e:
+            print(f"Error occurred while extracting rigid bodies: {e}")
+            domains = [{"A": list(range(1, rigid_bodies_extractor.avg_pae.shape[0] + 1))}]
+        finally:
+            signal.alarm(0)
 
     for domain in domains:
         results[result_head].append(get_key_from_res_range(domain["A"]))
