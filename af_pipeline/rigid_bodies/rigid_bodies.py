@@ -163,6 +163,7 @@ class RigidBodies:
         min_proteins: int = RBCons.min_proteins,
         plddt_filter: bool = RBCons.plddt_filter,
         n_iterations: int = RBCons.n_iterations,
+        best_n: Optional[int] = RBCons.best_n,
         cut_type: str = RBCons.cut_type,
         save_dir: Optional[str] = None,
     ) -> List[Dict[str, List[Tuple[str, int]]]]:
@@ -221,6 +222,7 @@ class RigidBodies:
                 pae_power=self.pae_power,
                 pae_cutoff=self.pae_cutoff,
                 graph_resolution=self.resolution,
+                best_n=best_n,
             )
 
         elif self.library == CommunityDetectionLibrary.LABEL_PROPAGATION:

@@ -149,6 +149,8 @@ class RigidBodiesConstants:
     """ Random seed for reproducibility in community detection using fast label propagation."""
     n_iterations = -1
     """ Number of iterations for the igraph community detection algorithm. (Default is -1, which means no limit)"""
+    best_n = None
+    """ Upper limit on the number of communities in networkx."""
     valid_rb_out_fmts = [
         FileFormat.TXT,
         FileFormat.JSON,
