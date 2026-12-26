@@ -397,6 +397,7 @@ def rigid_body_extractor(
         setup_instance=initialize,
     )
 
+    try_again = False
     try:
         signal.signal(signal.SIGALRM, timeout_handler)
         signal.alarm(kwargs.get("timeout", TIMEOUT))
