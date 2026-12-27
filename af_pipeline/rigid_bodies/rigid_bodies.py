@@ -7,11 +7,14 @@ RigidBodies class with methods to extract confidently predicted regions (rigid b
 import os
 import copy
 import json
+import inspect
 import warnings
 import numpy as np
 import matplotlib
 import matplotlib.patches
+from functools import wraps
 from itertools import product
+from typing import Callable, Any, Dict
 from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 from af_pipeline.parser.initialize import Initialize
@@ -38,6 +41,46 @@ from af_pipeline.constants.af_constants import (
     CommunityDetectionLibrary,
     RigidBodiesConstants as RBCons,
 )
+
+DOMAIN_EXTRACTORS = Dict[CommunityDetectionLibrary, Callable[..., list[list[int]]]]
+
+def register_extractor(library: CommunityDetectionLibrary) -> Callable:
+
+    def decorator(func: Callable) -> Callable:
+        signature = inspect.signature(func)
+        valid_parameters = set(signature.parameters.keys())
+        accepts_kwargs = any(
+            param.kind == inspect.Parameter.VAR_KEYWORD
+            for param in signature.parameters.values()
+        )
+
+        @wraps(func)
+        def wrapper(pae_matrix, params: Dict[str, Any]) -> list[list[int]]:
+            if not accepts_kwargs:
+                unexpected_params = set(params.keys()) - valid_parameters
+                if unexpected_params:
+                    raise ValueError(
+                        f"Unexpected parameters for {func.__name__}: {unexpected_params}"
+                    )
+                filtered_params = {
+                    k: v for k, v in params.items() if k in valid_parameters
+                }
+            else:
+                filtered_params = params
+
+            return func(pae_matrix, **filtered_params)
+
+        DOMAIN_EXTRACTORS[library] = wrapper
+        return func
+    return decorator
+
+register_extractor(CommunityDetectionLibrary.IGRAPH)(domains_from_pae_matrix_igraph)
+register_extractor(CommunityDetectionLibrary.NETWORKX)(domains_from_pae_matrix_networkx)
+register_extractor(CommunityDetectionLibrary.LABEL_PROPAGATION)(domains_from_pae_matrix_label_propagation)
+register_extractor(CommunityDetectionLibrary.PARIS)(domains_from_pae_matrix_paris)
+register_extractor(CommunityDetectionLibrary.WSBM)(domains_from_pae_matrix_wsbm)
+register_extractor(CommunityDetectionLibrary.IGRAPH_AUTO)(domains_from_pae_matrix_igraph_auto)
+register_extractor(CommunityDetectionLibrary.NETWORKX_AUTO)(domains_from_pae_matrix_networkx_auto)
 
 _error_not_set_up = """
 The RigidBodies instance is not set up yet. Please set up the instance
@@ -165,6 +208,7 @@ class RigidBodies:
         n_iterations: int = RBCons.n_iterations,
         best_n: Optional[int] = RBCons.best_n,
         cut_type: str = RBCons.cut_type,
+        transformation: str = "power",
         save_dir: Optional[str] = None,
     ) -> List[Dict[str, List[Tuple[str, int]]]]:
         """Extract Rigid bodies from a PAE file.
@@ -206,72 +250,24 @@ class RigidBodies:
                 f"Use one of {RBCons.valid_libraries}."
             )
 
-        if self.library == CommunityDetectionLibrary.IGRAPH:
-            pseudo_domains = domains_from_pae_matrix_igraph(
-                pae_matrix,
-                pae_power=self.pae_power,
-                pae_cutoff=self.pae_cutoff,
-                graph_resolution=self.resolution,
-                random_seed=self.random_seed,
-                n_iterations=n_iterations,
+        parameters = {
+            "pae_power": self.pae_power,
+            "pae_cutoff": self.pae_cutoff,
+            "graph_resolution": self.resolution,
+            "random_seed": self.random_seed,
+            "n_iterations": n_iterations,
+            "best_n": best_n,
+            "cut_type": cut_type,
+            "transformation": transformation,
+        }
+
+        detector = DOMAIN_EXTRACTORS.get(self.library)
+        if detector is None:
+            raise ValueError(
+                f"No domain extractor registered for library: {self.library}"
             )
 
-        elif self.library == CommunityDetectionLibrary.NETWORKX:
-            pseudo_domains = domains_from_pae_matrix_networkx(
-                pae_matrix,
-                pae_power=self.pae_power,
-                pae_cutoff=self.pae_cutoff,
-                graph_resolution=self.resolution,
-                best_n=best_n,
-            )
-
-        elif self.library == CommunityDetectionLibrary.LABEL_PROPAGATION:
-            pseudo_domains = domains_from_pae_matrix_label_propagation(
-                pae_matrix,
-                pae_power=self.pae_power,
-                pae_cutoff=self.pae_cutoff,
-                random_seed=self.random_seed,
-            )
-
-        elif self.library == CommunityDetectionLibrary.PARIS:
-            pseudo_domains = domains_from_pae_matrix_paris(
-                pae_matrix,
-                pae_power=self.pae_power,
-                pae_cutoff=self.pae_cutoff,
-                cut_type=cut_type,
-            )
-
-        elif self.library == CommunityDetectionLibrary.WSBM:
-            pseudo_domains = domains_from_pae_matrix_wsbm(
-                pae_matrix,
-                pae_power=self.pae_power,
-                pae_cutoff=self.pae_cutoff,
-            )
-
-        elif self.library == CommunityDetectionLibrary.SPAED:
-            pseudo_domains = domains_from_pae_matrix_spaed(
-                pae_path=self.data_file_path,
-                save_dir=save_dir,
-            )
-
-        elif self.library == CommunityDetectionLibrary.IGRAPH_AUTO:
-            pseudo_domains = domains_from_pae_matrix_igraph_auto(
-                pae_matrix,
-                pae_power=self.pae_power,
-                pae_cutoff=self.pae_cutoff,
-                graph_resolution=self.resolution,
-                random_seed=self.random_seed,
-                find_optimal_resolution=True,
-            )
-
-        elif self.library == CommunityDetectionLibrary.NETWORKX_AUTO:
-            pseudo_domains = domains_from_pae_matrix_networkx_auto(
-                pae_matrix,
-                pae_power=self.pae_power,
-                pae_cutoff=self.pae_cutoff,
-                graph_resolution=self.resolution,
-                find_optimal_resolution=True,
-            )
+        pseudo_domains = detector(pae_matrix, parameters)
 
         # domains is a list of lists
         # each list contains token indices in a domain
