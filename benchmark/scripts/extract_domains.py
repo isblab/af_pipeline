@@ -3,10 +3,12 @@ import json
 import yaml
 import gzip
 import signal
+import logging
 import argparse
 import tempfile
 import warnings
 import itertools
+import numpy as np
 from tqdm import tqdm
 from pathlib import Path
 from typing import Callable
@@ -14,8 +16,6 @@ from functools import partial
 from itertools import product
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
-
-from afragmenter import AFragmenter
 from af_pipeline.parser.initialize import Initialize
 from af_pipeline.rigid_bodies.rigid_bodies import RigidBodies
 from af_pipeline.utils.misc_utils import get_key_from_res_range
@@ -25,7 +25,13 @@ from af_pipeline.constants.af_constants import (
     CommunityDetectionLibrary,
 )
 
-TIMEOUT = 10
+logging.basicConfig(
+    filemode="a+",
+    level=logging.INFO,
+)
+logger = logging.getLogger(__name__)
+
+TIMEOUT = 15
 OBJECTIVE = "modularity"
 BENCHMARK_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -42,10 +48,13 @@ def convert_to_1based_indexing(cluster_intervals):
     """Convert 0-based cluster intervals to 1-based indexing"""
     converted = {}
     for domain_id, intervals in cluster_intervals.items():
-        converted[domain_id] = [(start + 1, end + 1) for start, end in intervals]
-        converted[domain_id] = [list(range(start, end + 1)) for start, end in converted[domain_id]]
-        # convert to flattened list
-        converted[domain_id] = [item for sublist in converted[domain_id] for item in sublist]
+        if isinstance(intervals, float) and np.isnan(intervals):
+            converted[domain_id] = np.nan
+        else:
+            converted[domain_id] = [(start + 1, end + 1) for start, end in intervals]
+            converted[domain_id] = [list(range(start, end + 1)) for start, end in converted[domain_id]]
+            # convert to flattened list
+            converted[domain_id] = [item for sublist in converted[domain_id] for item in sublist]
     return converted
 
 def generate_all_possible_combinations(parameters: dict) -> list[dict]:
@@ -233,6 +242,7 @@ def make_param_key(comb: dict) -> tuple:
         comb.get("min_res", 1),
         comb.get("min_proteins", 1),
         comb.get("cut_type", "homogeneous"),
+        comb.get("transformation", "power"),
     )
 
 def load_existing_parameters(parameter_file: Path) -> tuple[list[dict], list[dict], dict[tuple, int]]:
@@ -310,6 +320,7 @@ def collect_parameters(experiment: dict) -> dict:
         "min_res": get_as_list(experiment.get("min_res", 1)),
         "min_proteins": get_as_list(experiment.get("min_proteins", 1)),
         "cut_type": get_as_list(experiment.get("cut_type", "homogeneous")),
+        "transformation": get_as_list(experiment.get("transformation", "power")),
     }
 
 def rigid_body_extractor(
@@ -322,7 +333,9 @@ def rigid_body_extractor(
     min_res: int,
     min_proteins: int,
     pred_to_analyse: dict,
+    error_case: Callable = lambda x: list(range(1, x+1)), # or lambda x: np.nan
     cut_type: str = "homogeneous",
+    transformation: str = "power",
     **kwargs,
 ) -> dict:
     """ Confident region extractor for given prediction and parameters.
@@ -407,17 +420,18 @@ def rigid_body_extractor(
             min_proteins=min_proteins,
             plddt_filter=True,
             cut_type=cut_type,
+            transformation=transformation,
         )
         signal.alarm(0)
         domains = rigid_bodies_extractor._keep_residue_numbers_only(
             rigid_bodies=domains,
         )
     except TimeoutError:
-        print(f"Timeout occurred while extracting rigid bodies for {result_head}. Using fallback method.")
+        logger.info(f"Timeout occurred while extracting rigid bodies for {result_head}. Using fallback method 1.")
         try_again = True
     except Exception as e:
-        print(f"Error occurred while extracting rigid bodies: {e}")
-        domains = [{"A": list(range(1, rigid_bodies_extractor.avg_pae.shape[0] + 1))}]
+        logger.info(f"Error occurred while extracting rigid bodies: {e}")
+        domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
     finally:
         signal.alarm(0)
 
@@ -431,6 +445,7 @@ def rigid_body_extractor(
                 min_proteins=min_proteins,
                 plddt_filter=True,
                 cut_type=cut_type,
+                transformation=transformation,
                 n_iterations=20,
                 best_n=1,
             )
@@ -439,27 +454,32 @@ def rigid_body_extractor(
                 rigid_bodies=domains,
             )
         except TimeoutError:
-            print(f"Timeout occurred while extracting rigid bodies for {result_head}. Using fallback method.")
-            domains = [{"A": list(range(1, rigid_bodies_extractor.avg_pae.shape[0] + 1))}]
+            logger.info(f"Timeout occurred while extracting rigid bodies for {result_head}. Using fallback method 2.")
+            domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
         except Exception as e:
-            print(f"Error occurred while extracting rigid bodies: {e}")
-            domains = [{"A": list(range(1, rigid_bodies_extractor.avg_pae.shape[0] + 1))}]
+            logger.info(f"Error occurred while extracting rigid bodies: {e}")
+            domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
         finally:
             signal.alarm(0)
 
     for domain in domains:
-        results[result_head].append(get_key_from_res_range(domain["A"]))
+        if isinstance(domain["A"], float) and np.isnan(domain["A"]):
+            results[result_head].append(np.nan)
+        else:
+            results[result_head].append(get_key_from_res_range(domain["A"]))
 
     return results
 
 def rigid_body_extractor_afragmenter(
     result_head: str,
     resolution: float,
+    min_res: int,
     pred_to_analyse: dict,
     threshold: float,
+    error_case: Callable = lambda x: [(0, x-1)], # or lambda x: np.nan
     **kwargs,
 ):
-
+    from afragmenter import AFragmenter
     results = defaultdict(list)
     data_path = pred_to_analyse.get(BestPredictionFields.DATA_PATH, None)
     if data_path is None:
@@ -470,33 +490,56 @@ def rigid_body_extractor_afragmenter(
         pae_matrix=data_path,
         threshold=threshold,
     )
+    try_again = False
     try:
         signal.signal(signal.SIGALRM, timeout_handler)
         signal.alarm(kwargs.get("timeout", TIMEOUT))
         result = af.cluster(
             resolution=resolution,
             objective_function=kwargs.get("objective_function", OBJECTIVE),
+            min_size=min_res,
+            attempt_merge=True,
         )
         signal.alarm(0)
         cluster_intervals = result.cluster_intervals
     except TimeoutError:
-        result = af.cluster(
-            resolution=resolution,
-            objective_function=kwargs.get("objective_function", OBJECTIVE),
-            n_iterations=20,
-        )
+        logger.info(f"Timeout occurred while clustering for {result_head}. Using fallback method 1.")
         signal.alarm(0)
-        cluster_intervals = result.cluster_intervals
-        print(f"Timeout occurred while clustering for {result_head}. Using fallback method.")
+        try_again = True
     except Exception as e:
-        print(f"Error occurred while clustering: {e}")
-        cluster_intervals = {'0': [(0, len(af.pae_matrix)-1)]}
+        logger.info(f"Error occurred while clustering: {e}")
+        cluster_intervals = {'0': error_case(len(af.pae_matrix))}
     finally:
         signal.alarm(0)
 
+    if try_again:
+        try:
+            signal.signal(signal.SIGALRM, timeout_handler)
+            signal.alarm(kwargs.get("timeout", TIMEOUT))
+            result = af.cluster(
+                resolution=resolution,
+                objective_function=kwargs.get("objective_function", OBJECTIVE),
+                min_size=min_res,
+                attempt_merge=True,
+                n_iterations=20,
+            )
+            signal.alarm(0)
+            cluster_intervals = result.cluster_intervals
+        except TimeoutError:
+            logger.info(f"Timeout occurred while clustering for {result_head}. Using fallback method 2.")
+            cluster_intervals = {'0': error_case(len(af.pae_matrix))}
+        except Exception as e:
+            logger.info(f"Error occurred while clustering: {e}")
+            cluster_intervals = {'0': error_case(len(af.pae_matrix))}
+        finally:
+            signal.alarm(0)
+
     converted_intervals = convert_to_1based_indexing(cluster_intervals)
     for domain_id, residues in converted_intervals.items():
-        results[result_head].append(get_key_from_res_range(residues))
+        if isinstance(residues, float) and np.isnan(residues):
+            results[result_head].append(np.nan)
+        else:
+            results[result_head].append(get_key_from_res_range(residues))
 
     return results
 
@@ -539,7 +582,7 @@ def single_worker(
         A dictionary to store the parameters for the current combination.
     """
 
-    for pred_head, pred_to_analyse in tqdm(prediction_paths.items()):
+    for pred_head, pred_to_analyse in tqdm(prediction_paths.items(), leave=False):
         if combination_already_processed and pred_head in existing_result_heads[result_idx]:
             continue
         try:
@@ -555,11 +598,12 @@ def single_worker(
                 min_proteins=combination.get("min_proteins", 1),
                 pred_to_analyse=pred_to_analyse,
                 cut_type=combination.get("cut_type", "homogeneous"),
+                transformation=combination.get("transformation", "power"),
             )
             comb_results["results"][pred_head] = result[pred_head]
             comb_params["results"].append(pred_head)
         except Exception as e:
-            print(f"Error processing {pred_head} with parameters {combination}: {e}")
+            logger.info(f"Error processing {pred_head} with parameters {combination}: {e}")
             continue
 
 def parallel_worker(
@@ -632,17 +676,18 @@ def parallel_worker(
                 min_proteins=combination.get("min_proteins", 1),
                 pred_to_analyse=pred_to_analyse,
                 cut_type=combination.get("cut_type", "homogeneous"),
+                transformation=combination.get("transformation", "power"),
             ): pred_head for pred_head, pred_to_analyse in _prediction_paths.items()
         }
 
-        for future in tqdm(as_completed(future_to_pred), total=len(future_to_pred)):
+        for future in tqdm(as_completed(future_to_pred), total=len(future_to_pred), leave=False):
             pred_head = future_to_pred[future]
             try:
                 result = future.result()
                 comb_results["results"][pred_head] = result[pred_head]
                 comb_params["results"].append(pred_head)
             except Exception as e:
-                print(f"Error processing {pred_head} with parameters {combination}: {e}")
+                logger.info(f"Error processing {pred_head} with parameters {combination}: {e}")
                 continue
 
 def experiment_worker(
@@ -651,9 +696,6 @@ def experiment_worker(
     prediction_paths: dict[str, dict],
     results_file: Path,
     parameter_file: Path,
-    existing_parameters: list[dict],
-    existing_result_heads: list[dict],
-    existing_result_index: dict[tuple, int],
     param_combinations: list[dict],
 ):
     """ Worker for a given experiment.
@@ -683,24 +725,20 @@ def experiment_worker(
     - **parameter_file (Path)**:<br />
         Path to the JSON file where parameters and prediction heads will be stored.
 
-    - **existing_parameters (list[dict])**:<br />
-        A list of existing parameter combinations that have already been processed.
-
-    - **existing_result_heads (list[dict])**:<br />
-        A list of existing prediction heads that have already been processed.
-
-    - **existing_result_index (dict[tuple, int])**:<br />
-        A dictionary mapping parameter combination keys to their indices in
-        the existing parameters list.
-
     - **param_combinations (list[dict])**:<br />
         A list of parameter combinations to process for the current experiment.
     """
+    (
+        existing_parameters,
+        existing_result_heads,
+        existing_result_index
+    ) = load_existing_parameters(parameter_file=parameter_file)
 
     for combination in tqdm(
         param_combinations,
         desc=f"Processing parameter combinations",
-        total=len(param_combinations)
+        total=len(param_combinations),
+        leave=False
     ):
 
         combination_already_processed = False
@@ -709,6 +747,11 @@ def experiment_worker(
         combination_already_processed = result_idx is not None
 
         if combination_already_processed:
+            # see prediction heads from prediction_paths
+            remaining_heads = set(prediction_paths.keys()) - set(existing_result_heads[result_idx])
+            if len(remaining_heads) == 0:
+                logger.info(f"Skipping already processed combination: {combination}")
+                continue
             comb_results = read_nth_line(results_file, result_idx)
             comb_params = {
                 "parameters": combination,
@@ -788,6 +831,7 @@ def main(
         prediction_paths = extract_prediction_data(info=info, sample_n=sample_n)
         save_dir = Path(BENCHMARK_DIR) / "output" / dataset_name / sub_name
         save_dir.mkdir(parents=True, exist_ok=True)
+        logger.info(f"Processing dataset: {dataset_name}:{sub_name} with {len(prediction_paths)} predictions.")
 
         for i, experiment in tqdm(
             enumerate(experiments),
@@ -795,6 +839,10 @@ def main(
             total=len(experiments)
         ):
             expt_params = collect_parameters(experiment=experiment)
+            logger.info(f"Processing experiment {i}: {expt_params}")
+            library = expt_params["library"]
+            if library[0] not in args.library:
+                continue
             param_combinations = generate_all_possible_combinations(
                 parameters=expt_params,
             )
@@ -806,11 +854,6 @@ def main(
 
             results_file = save_dir / f"results_experiment_{i}_{extractor.library}.jsonl.gz"
             parameter_file = save_dir / f"parameters_experiment_{i}_{extractor.library}.json"
-            (
-                existing_parameters,
-                existing_result_heads,
-                existing_result_index
-            ) = load_existing_parameters(parameter_file=parameter_file)
 
             experiment_worker(
                 extractor_func=extractor.extractor_func,
@@ -818,9 +861,6 @@ def main(
                 prediction_paths=prediction_paths,
                 results_file=results_file,
                 parameter_file=parameter_file,
-                existing_parameters=existing_parameters,
-                existing_result_heads=existing_result_heads,
-                existing_result_index=existing_result_index,
                 param_combinations=param_combinations,
             )
 
@@ -869,11 +909,22 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
+        "--library",
+        nargs="+",
+        default=list(CommunityDetectionLibrary) + ["afragmenter"],
+        help="Community detection libraries to use",
+    )
+
+    parser.add_argument(
         "--overwrite",
         action="store_true",
         help="Overwrite existing results",
     )
 
     args = parser.parse_args()
-    main(args, sample_n=args.sample_n)
+    logger.propagate = False
+    logger.handlers.clear()
+    file_handler = logging.FileHandler(Path(BENCHMARK_DIR) / "output" / "extract_domains.log")
+    file_handler.setLevel(logging.INFO)
+    logger.addHandler(file_handler)
     main(args, sample_n=args.sample_n)
