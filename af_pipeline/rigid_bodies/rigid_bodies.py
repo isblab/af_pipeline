@@ -42,7 +42,7 @@ from af_pipeline.constants.af_constants import (
     RigidBodiesConstants as RBCons,
 )
 
-DOMAIN_EXTRACTORS = Dict[CommunityDetectionLibrary, Callable[..., list[list[int]]]]
+DOMAIN_EXTRACTORS: Dict[CommunityDetectionLibrary, Callable[..., Any]] = {}
 
 def register_extractor(library: CommunityDetectionLibrary) -> Callable:
 
