@@ -24,6 +24,7 @@ experiments:
     pae_power: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
     cut_type: ["heterogeneous", "homogeneous"]
     min_res: 10
+    transformation: "power"
 
   # experiment 2
   - library: ["igraph"]
@@ -32,6 +33,7 @@ experiments:
     pae_power: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
     resolution: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
     min_res: 10
+    transformation: "power"
 
   # experiment 3
   - library: ["igraph_auto"]
@@ -40,6 +42,7 @@ experiments:
     pae_power: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
     resolution: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
     min_res: 10
+    transformation: "power"
 
   # experiment 4
   - library: ["networkx"]
@@ -48,3 +51,4 @@ experiments:
     pae_power: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
     resolution: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
     min_res: 10
+    transformation: "power"
