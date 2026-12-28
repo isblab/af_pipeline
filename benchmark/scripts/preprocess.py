@@ -67,8 +67,29 @@ subprocess.run([
 # afragmenter cath_test_set
 cath_test_set = json.load(open(Path(BENCHMARK_DIR) / "input" / "afragmenter" / "cath_test_set.json", "r"))
 
+def get_domains_cath(domains_str, dom_sep=",", seg_sep="_", res_sep="-"):
+    """
+    Convert a domain string into a list of lists of residue numbers.
+    Example: "1-10_20-30,40-50" -> [[1, 2, ..., 10, 20, 21, ..., 30], [40, 41, ..., 50]]
+    """
+    domains = []
+    if str(domains_str).startswith("-"):
+        domains_str = domains_str[1:]
+    for domain in domains_str.split(dom_sep):
+        if domain == 'nan' or domain == "":
+            return []
+        residues = []
+        for segment in domain.split(seg_sep):
+            if res_sep in segment:
+                start, end = map(int, segment.split(res_sep))
+            else:
+                start = end = int(segment)
+            residues.extend(range(start, end + 1))
+        domains.append(residues)
+    return domains
+
 def adjust_domain_boundaries(domains, sifts_mapping):
-    domains = get_domains(domains, separator="_")
+    domains = get_domains_cath(domains)
     adjusted_domains = [[] for _ in domains]
     for i, domain in enumerate(domains):
         for res in domain:
@@ -102,10 +123,16 @@ def adjust_domain_boundaries(domains, sifts_mapping):
 
     from af_pipeline.utils.misc_utils import get_key_from_res_range
     adjusted_domains = [
-        get_key_from_res_range(sorted(set(domain)))
+        get_key_from_res_range(sorted(set(domain)), as_list=True)
         for domain in adjusted_domains
     ]
-    adjusted_domains = "_".join(adjusted_domains)
+    adjusted_domains = [domain for domain in adjusted_domains if domain]  # Remove empty domains
+
+    adjusted_domains = [
+        "_".join(domain) if isinstance(domain, list) else domain
+        for domain in adjusted_domains
+    ]
+    adjusted_domains = ",".join(adjusted_domains)
 
     return adjusted_domains
 
@@ -163,7 +190,7 @@ with open(Path(BENCHMARK_DIR) / "datasets" / "afragmenter" / "cath_test_set" / "
     json.dump(adjusted_cath_test_set, f, indent=4)
 
 cath_results = {
-    entry["uniprot_id"]: get_domains(entry["true_chopping"],separator="_")
+    entry["uniprot_id"]: get_domains_cath(entry["true_chopping"])
     for entry in adjusted_cath_test_set
 }
 
