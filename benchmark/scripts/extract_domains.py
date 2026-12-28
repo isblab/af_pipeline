@@ -31,7 +31,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-TIMEOUT = 15
+TIMEOUT = 10
 OBJECTIVE = "modularity"
 BENCHMARK_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -243,7 +243,7 @@ def make_param_key(comb: dict) -> tuple:
         comb.get("min_proteins", 1),
         comb.get("cut_type", "homogeneous"),
         comb.get("transformation", "power"),
-        comb.get("objective_function", "CPM"),
+        comb.get("objective_function", "modularity"),
     )
 
 def load_existing_parameters(parameter_file: Path) -> tuple[list[dict], list[dict], dict[tuple, int]]:
@@ -322,7 +322,7 @@ def collect_parameters(experiment: dict) -> dict:
         "min_proteins": get_as_list(experiment.get("min_proteins", 1)),
         "cut_type": get_as_list(experiment.get("cut_type", "homogeneous")),
         "transformation": get_as_list(experiment.get("transformation", "power")),
-        "objective_function": get_as_list(experiment.get("objective_function", "CPM")),
+        "objective_function": get_as_list(experiment.get("objective_function", "modularity")),
     }
 
 def rigid_body_extractor(
@@ -339,7 +339,7 @@ def rigid_body_extractor(
     error_case: Callable = lambda x: np.nan,
     cut_type: str = "homogeneous",
     transformation: str = "power",
-    objective_function: str = "CPM", # only valid for igraph
+    objective_function: str = "modularity", # only used for igraph
     **kwargs,
 ) -> dict:
     """ Confident region extractor for given prediction and parameters.
@@ -414,7 +414,7 @@ def rigid_body_extractor(
         setup_instance=initialize,
     )
 
-    try_again = False
+    # try_again = False
     try:
         signal.signal(signal.SIGALRM, timeout_handler)
         signal.alarm(kwargs.get("timeout", TIMEOUT))
@@ -432,49 +432,50 @@ def rigid_body_extractor(
             rigid_bodies=domains,
         )
     except TimeoutError:
-        logger.info(f"Timeout occurred while extracting rigid bodies for {result_head}. Using fallback method 1.")
-        try_again = True and (
-            library in [
-                CommunityDetectionLibrary.IGRAPH,
-                CommunityDetectionLibrary.IGRAPH_AUTO,
-                CommunityDetectionLibrary.NETWORKX
-            ]
-        )
-        if not try_again:
-            domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
+        logger.info(f"Timeout occurred while extracting rigid bodies for {result_head}.")
+        # try_again = True and (
+        #     library in [
+        #         CommunityDetectionLibrary.IGRAPH,
+        #         CommunityDetectionLibrary.IGRAPH_AUTO,
+        #         CommunityDetectionLibrary.NETWORKX
+        #     ]
+        # )
+        # if not try_again:
+        #     domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
+        domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
     except Exception as e:
         logger.info(f"Error occurred while extracting rigid bodies: {e}")
         domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
     finally:
         signal.alarm(0)
 
-    if try_again:
-        try:
-            signal.signal(signal.SIGALRM, timeout_handler)
-            signal.alarm(kwargs.get("timeout", TIMEOUT))
-            domains = rigid_bodies_extractor.extract_rigid_bodies(
-                pae_matrix=rigid_bodies_extractor.avg_pae,
-                min_res=min_res,
-                min_proteins=min_proteins,
-                plddt_filter=True,
-                cut_type=cut_type,
-                transformation=transformation,
-                objective_function=objective_function,
-                n_iterations=20,
-                best_n=1,
-            )
-            signal.alarm(0)
-            domains = rigid_bodies_extractor._keep_residue_numbers_only(
-                rigid_bodies=domains,
-            )
-        except TimeoutError:
-            logger.info(f"Timeout occurred while extracting rigid bodies for {result_head}. Using fallback method 2.")
-            domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
-        except Exception as e:
-            logger.info(f"Error occurred while extracting rigid bodies: {e}")
-            domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
-        finally:
-            signal.alarm(0)
+    # if try_again:
+    #     try:
+    #         signal.signal(signal.SIGALRM, timeout_handler)
+    #         signal.alarm(kwargs.get("timeout", TIMEOUT))
+    #         domains = rigid_bodies_extractor.extract_rigid_bodies(
+    #             pae_matrix=rigid_bodies_extractor.avg_pae,
+    #             min_res=min_res,
+    #             min_proteins=min_proteins,
+    #             plddt_filter=True,
+    #             cut_type=cut_type,
+    #             transformation=transformation,
+    #             objective_function=objective_function,
+    #             n_iterations=20,
+    #             best_n=1,
+    #         )
+    #         signal.alarm(0)
+    #         domains = rigid_bodies_extractor._keep_residue_numbers_only(
+    #             rigid_bodies=domains,
+    #         )
+    #     except TimeoutError:
+    #         logger.info(f"Timeout occurred while extracting rigid bodies for {result_head}. Using fallback method 2.")
+    #         domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
+    #     except Exception as e:
+    #         logger.info(f"Error occurred while extracting rigid bodies: {e}")
+    #         domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
+    #     finally:
+    #         signal.alarm(0)
 
     for domain in domains:
         if isinstance(domain["A"], float) and np.isnan(domain["A"]):
@@ -492,9 +493,15 @@ def rigid_body_extractor_afragmenter(
     threshold: float,
     # error_case: Callable = lambda x: [(0, x-1)], # or lambda x: np.nan
     error_case: Callable = lambda x: np.nan,
+    objective_function: str = "modularity",
     **kwargs,
 ):
     from afragmenter import AFragmenter
+    resolution_multipliers = {
+        "CPM": 0.01,
+        "modularity": 1.0,
+    }
+    res_param = resolution * resolution_multipliers.get(objective_function, 1.0)
     results = defaultdict(list)
     data_path = pred_to_analyse.get(BestPredictionFields.DATA_PATH, None)
     if data_path is None:
@@ -505,49 +512,50 @@ def rigid_body_extractor_afragmenter(
         pae_matrix=data_path,
         threshold=threshold,
     )
-    try_again = False
+
     try:
         signal.signal(signal.SIGALRM, timeout_handler)
         signal.alarm(kwargs.get("timeout", TIMEOUT))
         result = af.cluster(
-            resolution=resolution,
-            objective_function=kwargs.get("objective_function", OBJECTIVE),
+            resolution=res_param,
+            objective_function=objective_function,
             min_size=min_res,
             attempt_merge=True,
         )
         signal.alarm(0)
         cluster_intervals = result.cluster_intervals
     except TimeoutError:
-        logger.info(f"Timeout occurred while clustering for {result_head}. Using fallback method 1.")
+        logger.info(f"Timeout occurred while clustering for {result_head}.")
         signal.alarm(0)
-        try_again = True
+        # try_again = True
+        cluster_intervals = {'0': error_case(len(af.pae_matrix))}
     except Exception as e:
         logger.info(f"Error occurred while clustering: {e}")
         cluster_intervals = {'0': error_case(len(af.pae_matrix))}
     finally:
         signal.alarm(0)
 
-    if try_again:
-        try:
-            signal.signal(signal.SIGALRM, timeout_handler)
-            signal.alarm(kwargs.get("timeout", TIMEOUT))
-            result = af.cluster(
-                resolution=resolution,
-                objective_function=kwargs.get("objective_function", OBJECTIVE),
-                min_size=min_res,
-                attempt_merge=True,
-                n_iterations=20,
-            )
-            signal.alarm(0)
-            cluster_intervals = result.cluster_intervals
-        except TimeoutError:
-            logger.info(f"Timeout occurred while clustering for {result_head}. Using fallback method 2.")
-            cluster_intervals = {'0': error_case(len(af.pae_matrix))}
-        except Exception as e:
-            logger.info(f"Error occurred while clustering: {e}")
-            cluster_intervals = {'0': error_case(len(af.pae_matrix))}
-        finally:
-            signal.alarm(0)
+    # if try_again:
+    #     try:
+    #         signal.signal(signal.SIGALRM, timeout_handler)
+    #         signal.alarm(kwargs.get("timeout", TIMEOUT))
+    #         result = af.cluster(
+    #             resolution=resolution,
+    #             objective_function=objective_function,
+    #             min_size=min_res,
+    #             attempt_merge=True,
+    #             n_iterations=20,
+    #         )
+    #         signal.alarm(0)
+    #         cluster_intervals = result.cluster_intervals
+    #     except TimeoutError:
+    #         logger.info(f"Timeout occurred while clustering for {result_head}. Using fallback method 2.")
+    #         cluster_intervals = {'0': error_case(len(af.pae_matrix))}
+    #     except Exception as e:
+    #         logger.info(f"Error occurred while clustering: {e}")
+    #         cluster_intervals = {'0': error_case(len(af.pae_matrix))}
+    #     finally:
+    #         signal.alarm(0)
 
     converted_intervals = convert_to_1based_indexing(cluster_intervals)
     for domain_id, residues in converted_intervals.items():
@@ -614,7 +622,7 @@ def single_worker(
                 pred_to_analyse=pred_to_analyse,
                 cut_type=combination.get("cut_type", "homogeneous"),
                 transformation=combination.get("transformation", "power"),
-                objective_function=combination.get("objective_function", "CPM"),
+                objective_function=combination.get("objective_function", "modularity"),
             )
             comb_results["results"][pred_head] = result[pred_head]
             comb_params["results"].append(pred_head)
@@ -693,7 +701,7 @@ def parallel_worker(
                 pred_to_analyse=pred_to_analyse,
                 cut_type=combination.get("cut_type", "homogeneous"),
                 transformation=combination.get("transformation", "power"),
-                objective_function=combination.get("objective_function", "CPM"),
+                objective_function=combination.get("objective_function", "modularity"),
             ): pred_head for pred_head, pred_to_analyse in _prediction_paths.items()
         }
 
