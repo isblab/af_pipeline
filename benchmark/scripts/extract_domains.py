@@ -769,12 +769,14 @@ def experiment_worker(
             if len(remaining_heads) == 0:
                 logger.info(f"Skipping already processed combination: {combination}")
                 continue
+            logger.info(f"Processing existing combination: {combination}. Remaining heads: {len(remaining_heads)}")
             comb_results = read_nth_line(results_file, result_idx)
             comb_params = {
                 "parameters": combination,
                 "results": list(comb_results.get("results", {}).keys())
             }
         else:
+            logger.info(f"Processing new combination: {combination}")
             comb_results = {"parameters": combination, "results": {}}
             comb_params = {"parameters": combination, "results": []}
 
