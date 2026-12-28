@@ -209,7 +209,7 @@ class RigidBodies:
         best_n: Optional[int] = RBCons.best_n,
         cut_type: str = RBCons.cut_type,
         transformation: str = "power",
-        objective_function: Optional[str] = "CPM",
+        objective_function: Optional[str] = "modularity",
     ) -> List[Dict[str, List[Tuple[str, int]]]]:
         """Extract Rigid bodies from a PAE file.
 
