@@ -243,6 +243,7 @@ def make_param_key(comb: dict) -> tuple:
         comb.get("min_proteins", 1),
         comb.get("cut_type", "homogeneous"),
         comb.get("transformation", "power"),
+        comb.get("objective_function", "CPM"),
     )
 
 def load_existing_parameters(parameter_file: Path) -> tuple[list[dict], list[dict], dict[tuple, int]]:
@@ -321,6 +322,7 @@ def collect_parameters(experiment: dict) -> dict:
         "min_proteins": get_as_list(experiment.get("min_proteins", 1)),
         "cut_type": get_as_list(experiment.get("cut_type", "homogeneous")),
         "transformation": get_as_list(experiment.get("transformation", "power")),
+        "objective_function": get_as_list(experiment.get("objective_function", "CPM")),
     }
 
 def rigid_body_extractor(
@@ -333,9 +335,11 @@ def rigid_body_extractor(
     min_res: int,
     min_proteins: int,
     pred_to_analyse: dict,
-    error_case: Callable = lambda x: list(range(1, x+1)), # or lambda x: np.nan
+    # error_case: Callable = lambda x: list(range(1, x+1)), # or lambda x: np.nan
+    error_case: Callable = lambda x: np.nan,
     cut_type: str = "homogeneous",
     transformation: str = "power",
+    objective_function: str = "CPM", # only valid for igraph
     **kwargs,
 ) -> dict:
     """ Confident region extractor for given prediction and parameters.
@@ -421,6 +425,7 @@ def rigid_body_extractor(
             plddt_filter=True,
             cut_type=cut_type,
             transformation=transformation,
+            objective_function=objective_function,
         )
         signal.alarm(0)
         domains = rigid_bodies_extractor._keep_residue_numbers_only(
@@ -428,7 +433,15 @@ def rigid_body_extractor(
         )
     except TimeoutError:
         logger.info(f"Timeout occurred while extracting rigid bodies for {result_head}. Using fallback method 1.")
-        try_again = True
+        try_again = True and (
+            library in [
+                CommunityDetectionLibrary.IGRAPH,
+                CommunityDetectionLibrary.IGRAPH_AUTO,
+                CommunityDetectionLibrary.NETWORKX
+            ]
+        )
+        if not try_again:
+            domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
     except Exception as e:
         logger.info(f"Error occurred while extracting rigid bodies: {e}")
         domains = [{"A": error_case(rigid_bodies_extractor.avg_pae.shape[0])}]
@@ -446,6 +459,7 @@ def rigid_body_extractor(
                 plddt_filter=True,
                 cut_type=cut_type,
                 transformation=transformation,
+                objective_function=objective_function,
                 n_iterations=20,
                 best_n=1,
             )
@@ -476,7 +490,8 @@ def rigid_body_extractor_afragmenter(
     min_res: int,
     pred_to_analyse: dict,
     threshold: float,
-    error_case: Callable = lambda x: [(0, x-1)], # or lambda x: np.nan
+    # error_case: Callable = lambda x: [(0, x-1)], # or lambda x: np.nan
+    error_case: Callable = lambda x: np.nan,
     **kwargs,
 ):
     from afragmenter import AFragmenter
@@ -599,6 +614,7 @@ def single_worker(
                 pred_to_analyse=pred_to_analyse,
                 cut_type=combination.get("cut_type", "homogeneous"),
                 transformation=combination.get("transformation", "power"),
+                objective_function=combination.get("objective_function", "CPM"),
             )
             comb_results["results"][pred_head] = result[pred_head]
             comb_params["results"].append(pred_head)
@@ -677,6 +693,7 @@ def parallel_worker(
                 pred_to_analyse=pred_to_analyse,
                 cut_type=combination.get("cut_type", "homogeneous"),
                 transformation=combination.get("transformation", "power"),
+                objective_function=combination.get("objective_function", "CPM"),
             ): pred_head for pred_head, pred_to_analyse in _prediction_paths.items()
         }
 

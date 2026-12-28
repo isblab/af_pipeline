@@ -209,7 +209,7 @@ class RigidBodies:
         best_n: Optional[int] = RBCons.best_n,
         cut_type: str = RBCons.cut_type,
         transformation: str = "power",
-        save_dir: Optional[str] = None,
+        objective_function: Optional[str] = "CPM",
     ) -> List[Dict[str, List[Tuple[str, int]]]]:
         """Extract Rigid bodies from a PAE file.
 
@@ -259,6 +259,7 @@ class RigidBodies:
             "best_n": best_n,
             "cut_type": cut_type,
             "transformation": transformation,
+            "objective_function": objective_function,
         }
 
         detector = DOMAIN_EXTRACTORS.get(self.library)
