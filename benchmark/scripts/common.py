@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import requests
 import warnings
 import openpyxl
 import subprocess
@@ -66,6 +67,19 @@ class ReportFields(StrEnum):
     COVERAGE = "coverage"
     PDB_COMPLEX_SIZE = "pdb_complex_size"
     UNIPROT_COMPLEX_SIZE = "uniprot_complex_size"
+
+def fetch_sifts_mapping(pdb_id: str, output_dir: Path, overwrite: bool = False) -> None:
+    """Fetch SIFTS mapping for a given PDB ID and save it as a JSON file."""
+    sifts_mapping_filename = output_dir / f"{pdb_id.lower()}_sifts_mapping.json"
+    if sifts_mapping_filename.exists() and not overwrite:
+        return
+    sifts_mapping_url = f"https://www.ebi.ac.uk/pdbe/api/v2/mappings/uniprot_segments/{pdb_id.lower()}"
+    response = requests.get(sifts_mapping_url)
+    if response.status_code == 200:
+        with open(sifts_mapping_filename, 'w') as sifts_file:
+            json.dump(response.json(), sifts_file, indent=4)
+    else:
+        print(f"Failed to fetch SIFTS mapping for PDB ID: {pdb_id}")
 
 def get_conda_env_path(env_name: str) -> str | None:
     # Works if Python is currently running inside any conda environment
