@@ -1,3 +1,7 @@
+# Run the following command in terminal of gt_patches
+# python3 -c 'import glob, html; imgs = sorted(glob.glob("*.png")); open("index.html", "w").write("".join(f"<div style=\"display:inline-block;margin:8px;width:260px;font:12px monospace;word-break:break-all\"><a href=\"{html.escape(f)}\"><img src=\"{html.escape(f)}\" style=\"width:100%;border:1px solid #ddd\"></a><div>{html.escape(f)}</div></div>" for f in imgs))'
+# this will generate an index.html file that can be opened in a browser to view all the images in the directory.
+
 import json
 import os
 import sys

@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 BENCHMARK_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(BENCHMARK_DIR)
+from scripts.common import fetch_sifts_mapping
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -45,13 +46,8 @@ if __name__ == "__main__":
             continue
         output_dir = Path(args.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        sifts_mapping_filename = output_dir / f"{pdb_id.lower()}_sifts_mapping.json"
-        if sifts_mapping_filename.exists() and not args.overwrite:
-            continue
-        sifts_mapping_url = f"https://www.ebi.ac.uk/pdbe/api/v2/mappings/uniprot_segments/{pdb_id.lower()}"
-        response = requests.get(sifts_mapping_url)
-        if response.status_code == 200:
-            with open(sifts_mapping_filename, 'w') as sifts_file:
-                json.dump(response.json(), sifts_file, indent=4)
-        else:
-            print(f"Failed to fetch SIFTS mapping for PDB ID: {pdb_id}")
+        fetch_sifts_mapping(
+            pdb_id=pdb_id,
+            output_dir=output_dir,
+            overwrite=args.overwrite
+        )
