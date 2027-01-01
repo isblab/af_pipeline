@@ -1038,6 +1038,7 @@ class PAEPatches:
         patches_list: List[List[List]],
         output_dir: str,
         color_scheme: ColorMapScheme.STANDARD,
+        prefix: str | None = None
     ) -> None:
         """ Show the PAE patches for all rigid bodies on the PAE matrix plot.
 
@@ -1126,7 +1127,11 @@ class PAEPatches:
         plt.gca().invert_yaxis()
         plt.yticks(ticks, ticks_labels)
 
-        plt.savefig(os.path.join(output_dir, f"rigid_bodies_on_pae.png"), dpi=300, bbox_inches='tight')
+        save_name = "rigid_bodies_on_pae"
+        if prefix is not None:
+            save_name = f"{prefix}_{save_name}"
+
+        plt.savefig(os.path.join(output_dir, f"{save_name}.png"), dpi=300, bbox_inches='tight')
         plt.close()
 
 def save_rigid_bodies_txt(
