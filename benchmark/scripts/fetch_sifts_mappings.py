@@ -23,6 +23,11 @@ if __name__ == "__main__":
         default=f"{BENCHMARK_DIR}/sifts_mappings/afragmenter/cath_test_set",
         help="Directory to save the fetched PAE and structure data."
     )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Overwrite existing SIFTS mapping files if they already exist."
+    )
     args = parser.parse_args()
 
     gt_json_path = Path(args.gt_json)
@@ -38,12 +43,14 @@ if __name__ == "__main__":
         if not pdb_id:
             print("No PDB ID found in entry, skipping.")
             continue
+        output_dir = Path(args.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        sifts_mapping_filename = output_dir / f"{pdb_id.lower()}_sifts_mapping.json"
+        if sifts_mapping_filename.exists() and not args.overwrite:
+            continue
         sifts_mapping_url = f"https://www.ebi.ac.uk/pdbe/api/v2/mappings/uniprot_segments/{pdb_id.lower()}"
         response = requests.get(sifts_mapping_url)
         if response.status_code == 200:
-            output_dir = Path(args.output_dir)
-            output_dir.mkdir(parents=True, exist_ok=True)
-            sifts_mapping_filename = output_dir / f"{pdb_id.lower()}_sifts_mapping.json"
             with open(sifts_mapping_filename, 'w') as sifts_file:
                 json.dump(response.json(), sifts_file, indent=4)
         else:
