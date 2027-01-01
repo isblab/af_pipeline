@@ -1,0 +1,87 @@
+datasets:
+  - "afragmenter:cath_test_set"
+  # - "afragmenter:ecod_test_set_500_afdb"
+  # - "afragmenter:ecod_test_set_500_pdb"
+
+dataset_info:
+  afragmenter:
+    cath_test_set:
+      dataset_dir: "datasets/afragmenter/cath_test_set"
+      pdb_dir: "af_predictions/afragmenter/cath_test_set/structure"
+      pae_dir: "af_predictions/afragmenter/cath_test_set/pae"
+      author_results: "datasets/afragmenter/cath_test_set/cath_test_set_results.json"
+    # ecod_test_set_500_afdb:
+    #   dataset_dir: "datasets/afragmenter/ecod_test_set_500_afdb"
+    #   pdb_dir: "af_predictions/afragmenter/ecod_test_set_500_afdb/structure"
+    #   pae_dir: "af_predictions/afragmenter/ecod_test_set_500_afdb/pae"
+    #   author_results: "datasets/afragmenter/ecod_test_set_500_afdb/ecod_test_set_500_afdb_results.json"
+    # ecod_test_set_500_pdb:
+    #   dataset_dir: "datasets/afragmenter/ecod_test_set_500_pdb"
+    #   pdb_dir: "af_predictions/afragmenter/ecod_test_set_500_pdb/structure"
+    #   pae_dir: "af_predictions/afragmenter/ecod_test_set_500_pdb/pae"
+    #   author_results: "datasets/afragmenter/ecod_test_set_500_pdb/ecod_test_set_500_pdb_results.json"
+
+experiments:
+
+  # experiment 0
+  - library: ["paris", "igraph", "igraph_auto", "networkx", "networkx_auto"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 0.5
+    resolution: 1.0
+    min_res: 10
+    cut_type: "heterogeneous"
+
+  # experiment 1
+  - library: ["paris", "igraph", "igraph_auto", "networkx", "networkx_auto"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 1.0
+    resolution: 1.0
+    min_res: 10
+    cut_type: "heterogeneous"
+
+  # experiment 2
+  - library: ["paris", "igraph", "igraph_auto", "networkx", "networkx_auto"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 2.0
+    resolution: 1.0
+    min_res: 10
+    cut_type: "heterogeneous"
+
+  # experiment 3
+  - library: ["igraph", "igraph_auto", "networkx", "networkx_auto"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 0.5
+    resolution: 0.6
+    min_res: 10
+    cut_type: "heterogeneous"
+
+  # experiment 4
+  - library: ["igraph", "igraph_auto", "networkx", "networkx_auto"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 0.5
+    resolution: 0.7
+    min_res: 10
+    cut_type: "heterogeneous"
+
+  # experiment 5
+  - library: ["igraph", "igraph_auto", "networkx", "networkx_auto"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 0.5
+    resolution: 0.8
+    min_res: 10
+    cut_type: "heterogeneous"
+
+  # experiment 6
+  - library: ["igraph", "igraph_auto", "networkx", "networkx_auto"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 0.5
+    resolution: 0.9
+    min_res: 10
+    cut_type: "heterogeneous"

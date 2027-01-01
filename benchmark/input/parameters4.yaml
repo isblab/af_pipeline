@@ -1,0 +1,31 @@
+datasets:
+  - "desmosome:cardiac"
+
+dataset_info:
+  desmosome:
+    cardiac:
+      best_af_preds: "/home/omg/Projects/cardiac_desmosome/input/derived_input/alphafold/best_af3_predictions.json"
+      author_results: "datasets/desmosome/cardiac/networkx_results.json"
+
+experiments:
+
+  # experiment 0
+  - library: ["paris", "igraph", "networkx", "igraph_auto", "networkx_auto"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 1
+    resolution: 1
+
+  # experiment 1
+  - library: ["igraph_auto", "networkx_auto"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 1
+    resolution: 0.1
+
+  # experiment 2
+  - library: ["igraph", "networkx"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 1
+    resolution: 0.5

@@ -1,0 +1,57 @@
+datasets:
+  - "augmin:part2"
+
+dataset_info:
+  augmin:
+    part2:
+      best_af_preds: "/home/omg/Projects/augmin_complex_modeling/inputs/best_af_predictions.json"
+      author_results: "datasets/augmin/part2/igraph_results.json"
+
+experiments:
+  # experiment 0
+  - library: ["paris", "igraph"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 0.5
+    min_res: 65
+    min_proteins: 1
+
+  # experiment 1
+  - library: ["paris", "igraph"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 1
+    min_res: 65
+    min_proteins: 1
+
+  # experiment 2
+  - library: ["paris", "igraph"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 1.5
+    min_res: 65
+    min_proteins: 1
+
+  # experiment 3
+  - library: ["paris", "igraph"]
+    plddt_cutoff: 70
+    pae_cutoff: 12
+    pae_power: 2
+    min_res: 65
+    min_proteins: 1
+
+  # # experiment 4
+  # - library: ["paris", "igraph"]
+  #   plddt_cutoff: 70
+  #   pae_cutoff: 12
+  #   pae_power: 2.5
+  #   min_res: 65
+  #   min_proteins: 1
+
+  # # experiment 5
+  # - library: ["paris", "igraph"]
+  #   plddt_cutoff: 70
+  #   pae_cutoff: 12
+  #   pae_power: 3
+  #   min_res: 65
+  #   min_proteins: 1
